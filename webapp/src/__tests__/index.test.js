@@ -153,7 +153,9 @@ describe('PluginClass routing and SLO hooks', () => {
         expect(pluginNoSLO.redirectTo).not.toHaveBeenCalled();
         pluginNoSLO.uninitialize();
 
-        // Authentik user with enable_slo: true redirects to /oauth2/logout
+        // Authentik user with enable_slo: true redirects to /oauth2/logout BEFORE calling native logout
+        const origFetchSLO = jest.fn().mockResolvedValue({ ok: true });
+        window.fetch = origFetchSLO;
         const pluginSLO = new PluginClass();
         pluginSLO.pluginConfig = { enable_slo: true };
         pluginSLO.redirectTo = jest.fn();
@@ -167,6 +169,7 @@ describe('PluginClass routing and SLO hooks', () => {
         pluginSLO.setupLogoutInterceptor();
         await window.fetch('/api/v4/users/logout', { method: 'POST' });
         expect(pluginSLO.redirectTo).toHaveBeenCalledWith('/plugins/io.christopherturner.mattermost-authentik/oauth2/logout');
+        expect(origFetchSLO).not.toHaveBeenCalled();
         pluginSLO.uninitialize();
     });
 });

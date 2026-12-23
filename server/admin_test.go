@@ -374,6 +374,42 @@ func TestHandleDiagnoseConnection(t *testing.T) {
 		assert.Contains(t, tokenStep.Details, "does not match issuer origin")
 	})
 
+	t.Run("caps oversized discovery response body at 1 MiB", func(t *testing.T) {
+		var mockOIDC *httptest.Server
+		mockOIDC = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/.well-known/openid-configuration" {
+				w.WriteHeader(http.StatusInternalServerError)
+				_, _ = w.Write([]byte(strings.Repeat("A", 2<<20)))
+				return
+			}
+			w.WriteHeader(http.StatusNotFound)
+		}))
+		defer mockOIDC.Close()
+
+		p, api := setupTestPluginWithAPI()
+		api.On("HasPermissionTo", "admin-user-id", model.PermissionManageSystem).Return(true)
+		p.setConfiguration(&Configuration{IssuerURL: mockOIDC.URL})
+
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/admin/diagnose", strings.NewReader("{}"))
+		req.Header.Set("Mattermost-User-Id", "admin-user-id")
+		w := httptest.NewRecorder()
+		p.router.ServeHTTP(w, req)
+
+		assert.Equal(t, http.StatusOK, w.Code)
+		var resp DiagnosticResponse
+		require.NoError(t, json.NewDecoder(w.Body).Decode(&resp))
+		assert.False(t, resp.Success)
+		var discStep *DiagnosticStep
+		for i := range resp.Steps {
+			if resp.Steps[i].Name == "OIDC Discovery" {
+				discStep = &resp.Steps[i]
+				break
+			}
+		}
+		require.NotNil(t, discStep)
+		assert.Less(t, len(discStep.Details), (1<<20)+1024)
+	})
+
 	t.Run("successful full diagnostic", func(t *testing.T) {
 		var mockOIDC *httptest.Server
 		mockOIDC = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

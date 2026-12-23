@@ -316,7 +316,7 @@ func (p *Plugin) handleDiagnoseConnection(w http.ResponseWriter, r *http.Request
 		ScopesSupported       []string `json:"scopes_supported"`
 	}
 
-	if parseErr != nil || (parsedDiscovery.Scheme != "http" && parsedDiscovery.Scheme != "https") || parsedDiscovery.Host != parsedIssuer.Host {
+	if parseErr != nil || (parsedDiscovery.Scheme != "http" && parsedDiscovery.Scheme != "https") || !sameOrigin(parsedDiscovery, parsedIssuer) {
 		overallSuccess = false
 		steps = append(steps, DiagnosticStep{
 			Name:    "OIDC Discovery",
@@ -340,7 +340,7 @@ func (p *Plugin) handleDiagnoseConnection(w http.ResponseWriter, r *http.Request
 			})
 		} else {
 			defer resp.Body.Close()
-			bodyBytes, _ := io.ReadAll(resp.Body)
+			bodyBytes, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 			if resp.StatusCode != http.StatusOK {
 				overallSuccess = false
 				steps = append(steps, DiagnosticStep{
@@ -411,7 +411,7 @@ func (p *Plugin) handleDiagnoseConnection(w http.ResponseWriter, r *http.Request
 				})
 			} else {
 				defer jwksResp.Body.Close()
-				bodyBytes, _ := io.ReadAll(jwksResp.Body)
+				bodyBytes, _ := io.ReadAll(io.LimitReader(jwksResp.Body, 1<<20))
 				var jwksDoc struct {
 					Keys []interface{} `json:"keys"`
 				}
@@ -508,7 +508,7 @@ func (p *Plugin) handleDiagnoseConnection(w http.ResponseWriter, r *http.Request
 					})
 				} else {
 					defer tokenResp.Body.Close()
-					bodyBytes, _ := io.ReadAll(tokenResp.Body)
+					bodyBytes, _ := io.ReadAll(io.LimitReader(tokenResp.Body, 1<<20))
 					bodyStr := string(bodyBytes)
 
 					if tokenResp.StatusCode == http.StatusOK {
