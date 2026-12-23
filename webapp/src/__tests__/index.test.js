@@ -118,28 +118,55 @@ describe('PluginClass routing and SLO hooks', () => {
     });
 
     test('setupLogoutInterceptor only triggers SLO redirect for authentik users with enable_slo', async () => {
-        const assignSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
         const origFetch = jest.fn().mockResolvedValue({ ok: true });
         window.fetch = origFetch;
 
-        const plugin = new PluginClass();
-        plugin.pluginConfig = { enable_slo: true };
-        plugin.store = {
+        // Non-Authentik user should not redirect
+        const pluginNonAuth = new PluginClass();
+        pluginNonAuth.pluginConfig = { enable_slo: true };
+        pluginNonAuth.redirectTo = jest.fn();
+        pluginNonAuth.store = {
             getState: () => ({
                 entities: {
-                    users: {
-                        currentUserId: 'u1',
-                        profiles: {
-                            u1: { id: 'u1', auth_service: '' },
-                        },
-                    },
+                    users: { currentUserId: 'u1', profiles: { u1: { id: 'u1', auth_service: '' } } },
                 },
             }),
         };
-        plugin.setupLogoutInterceptor();
+        pluginNonAuth.setupLogoutInterceptor();
         await window.fetch('/api/v4/users/logout', { method: 'POST' });
-        expect(origFetch).toHaveBeenCalledTimes(1);
-        plugin.uninitialize();
-        assignSpy.mockRestore();
+        expect(pluginNonAuth.redirectTo).not.toHaveBeenCalled();
+        pluginNonAuth.uninitialize();
+
+        // Authentik user with enable_slo: false should not redirect
+        const pluginNoSLO = new PluginClass();
+        pluginNoSLO.pluginConfig = { enable_slo: false };
+        pluginNoSLO.redirectTo = jest.fn();
+        pluginNoSLO.store = {
+            getState: () => ({
+                entities: {
+                    users: { currentUserId: 'u1', profiles: { u1: { id: 'u1', auth_service: 'authentik' } } },
+                },
+            }),
+        };
+        pluginNoSLO.setupLogoutInterceptor();
+        await window.fetch('/api/v4/users/logout', { method: 'POST' });
+        expect(pluginNoSLO.redirectTo).not.toHaveBeenCalled();
+        pluginNoSLO.uninitialize();
+
+        // Authentik user with enable_slo: true redirects to /oauth2/logout
+        const pluginSLO = new PluginClass();
+        pluginSLO.pluginConfig = { enable_slo: true };
+        pluginSLO.redirectTo = jest.fn();
+        pluginSLO.store = {
+            getState: () => ({
+                entities: {
+                    users: { currentUserId: 'u1', profiles: { u1: { id: 'u1', auth_service: 'authentik' } } },
+                },
+            }),
+        };
+        pluginSLO.setupLogoutInterceptor();
+        await window.fetch('/api/v4/users/logout', { method: 'POST' });
+        expect(pluginSLO.redirectTo).toHaveBeenCalledWith('/plugins/io.christopherturner.mattermost-authentik/oauth2/logout');
+        pluginSLO.uninitialize();
     });
 });
