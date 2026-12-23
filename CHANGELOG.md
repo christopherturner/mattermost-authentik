@@ -5,6 +5,20 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.3.1] - 2026-12-23
+
+### Security & Dependency Updates
+- Upgraded `github.com/coreos/go-oidc/v3` to `v3.22.0` (adding ML-DSA signing algorithm support for Authentik 2026.11+).
+- Upgraded `golang.org/x/net` to `v0.64.0` (along with `golang.org/x/crypto`, `golang.org/x/sys`, and `golang.org/x/text`) to clear `GO-2026-7051` and `GO-2026-7052` module findings.
+- Replaced `innerHTML` with DOM APIs (`document.createElement`, `textContent`, `replaceChildren`) for the email managed badge in `webapp/src/index.js`, resolving CodeQL alert #23 (`js/html-constructed-from-input`).
+- Configured `setup-go` in CI and release workflows with `go-version: '1.27.x'` and `check-latest: true` so builds pick up Go 1.27.x security patches (clearing `GO-2026-7052`, `GO-2026-7051`, and `GO-2026-7038` in `go1.27.5`).
+- Updated webapp dev dependencies (`cross-spawn` `7.1.2`, `minimatch` `11.0.13`, `@babel/*`, `globals`, `webpack`, `webpack-cli`).
+
+### Changed
+- Validated end-to-end compatibility with **Authentik `2026.11.1`** and **Mattermost Team Edition `12.2.1`**.
+- Updated the real Authentik E2E Compose stack to `2026.11.1` with required `AUTHENTIK_WEB__BASE_URL` configuration and bumped the default Mattermost test image to `12.2.1`.
+- Configured Dependabot to ignore ESLint 10 major updates while `eslint-plugin-react` peer-depends on `eslint <=9.x`.
+
 ## [1.3.0] - 2026-11-27
 
 ### Added
