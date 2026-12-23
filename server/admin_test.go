@@ -5,6 +5,7 @@ import (
 	"encoding/pem"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -375,8 +376,7 @@ func TestHandleDiagnoseConnection(t *testing.T) {
 	})
 
 	t.Run("caps oversized discovery response body at 1 MiB", func(t *testing.T) {
-		var mockOIDC *httptest.Server
-		mockOIDC = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mockOIDC := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.URL.Path == "/.well-known/openid-configuration" {
 				w.WriteHeader(http.StatusInternalServerError)
 				_, _ = w.Write([]byte(strings.Repeat("A", 2<<20)))
@@ -408,6 +408,24 @@ func TestHandleDiagnoseConnection(t *testing.T) {
 		}
 		require.NotNil(t, discStep)
 		assert.Less(t, len(discStep.Details), (1<<20)+1024)
+	})
+
+	t.Run("sameOrigin normalizes explicit default ports and host casing", func(t *testing.T) {
+		u1, err := url.Parse("https://Auth.Example.com:443/application/o/mattermost")
+		require.NoError(t, err)
+		u2, err := url.Parse("https://auth.example.com/.well-known/openid-configuration")
+		require.NoError(t, err)
+		assert.True(t, sameOrigin(u1, u2))
+
+		u3, err := url.Parse("http://auth.example.com:80/a")
+		require.NoError(t, err)
+		u4, err := url.Parse("http://auth.example.com/b")
+		require.NoError(t, err)
+		assert.True(t, sameOrigin(u3, u4))
+
+		u5, err := url.Parse("https://auth.example.com:8443/a")
+		require.NoError(t, err)
+		assert.False(t, sameOrigin(u1, u5))
 	})
 
 	t.Run("successful full diagnostic", func(t *testing.T) {

@@ -262,13 +262,14 @@ func TestTrackUserSessionEvictionAndRevokeRetry(t *testing.T) {
 		api.On("KVGet", KVUserSessionsPrefix+"user-a").Return(sessionsData, nil)
 		api.On("RevokeSession", "sess-user-a").Return(nil)
 		api.On("KVGet", KVSIDPrefix+"shared-sid").Return([]byte(`["sess-user-a","sess-user-b"]`), nil)
-		api.On("KVSetWithExpiry", KVSIDPrefix+"shared-sid", []byte(`["sess-user-b"]`), int64(3600)).Return(nil)
+		expectedTTL := int64(720 * 3600)
+		api.On("KVSetWithExpiry", KVSIDPrefix+"shared-sid", []byte(`["sess-user-b"]`), expectedTTL).Return(nil)
 		api.On("KVDelete", KVUserSessionsPrefix+"user-a").Return(nil)
 
 		revoked, revokeErr := p.revokeUserSessions("user-a")
 		assert.Equal(t, 1, revoked)
 		assert.NoError(t, revokeErr)
 		api.AssertNotCalled(t, "KVDelete", KVSIDPrefix+"shared-sid")
-		api.AssertCalled(t, "KVSetWithExpiry", KVSIDPrefix+"shared-sid", []byte(`["sess-user-b"]`), int64(3600))
+		api.AssertCalled(t, "KVSetWithExpiry", KVSIDPrefix+"shared-sid", []byte(`["sess-user-b"]`), expectedTTL)
 	})
 }

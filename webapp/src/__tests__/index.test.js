@@ -154,22 +154,32 @@ describe('PluginClass routing and SLO hooks', () => {
         pluginNoSLO.uninitialize();
 
         // Authentik user with enable_slo: true redirects to /oauth2/logout BEFORE calling native logout
-        const origFetchSLO = jest.fn().mockResolvedValue({ ok: true });
-        window.fetch = origFetchSLO;
-        const pluginSLO = new PluginClass();
-        pluginSLO.pluginConfig = { enable_slo: true };
-        pluginSLO.redirectTo = jest.fn();
-        pluginSLO.store = {
-            getState: () => ({
-                entities: {
-                    users: { currentUserId: 'u1', profiles: { u1: { id: 'u1', auth_service: 'authentik' } } },
-                },
-            }),
+        const origResponse = global.Response;
+        global.Response = function ResponseStub(body, init) {
+            this.body = body;
+            this.status = init?.status || 200;
+            this.ok = this.status >= 200 && this.status < 300;
         };
-        pluginSLO.setupLogoutInterceptor();
-        await window.fetch('/api/v4/users/logout', { method: 'POST' });
-        expect(pluginSLO.redirectTo).toHaveBeenCalledWith('/plugins/io.christopherturner.mattermost-authentik/oauth2/logout');
-        expect(origFetchSLO).not.toHaveBeenCalled();
-        pluginSLO.uninitialize();
+        try {
+            const origFetchSLO = jest.fn().mockResolvedValue({ ok: true });
+            window.fetch = origFetchSLO;
+            const pluginSLO = new PluginClass();
+            pluginSLO.pluginConfig = { enable_slo: true };
+            pluginSLO.redirectTo = jest.fn();
+            pluginSLO.store = {
+                getState: () => ({
+                    entities: {
+                        users: { currentUserId: 'u1', profiles: { u1: { id: 'u1', auth_service: 'authentik' } } },
+                    },
+                }),
+            };
+            pluginSLO.setupLogoutInterceptor();
+            await window.fetch('/api/v4/users/logout', { method: 'POST' });
+            expect(pluginSLO.redirectTo).toHaveBeenCalledWith('/plugins/io.christopherturner.mattermost-authentik/oauth2/logout');
+            expect(origFetchSLO).not.toHaveBeenCalled();
+            pluginSLO.uninitialize();
+        } finally {
+            global.Response = origResponse;
+        }
     });
 });

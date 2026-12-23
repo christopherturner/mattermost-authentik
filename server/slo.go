@@ -184,7 +184,11 @@ func (p *Plugin) removeSessionFromSID(sid, sessionID string) {
 		return
 	}
 	if encoded, err := json.Marshal(remaining); err == nil {
-		_ = p.API.KVSetWithExpiry(sidKey, encoded, 3600)
+		ttl := int64(720 * 3600) // default 30 days matching Mattermost SessionLengthWebInHours
+		if cfg := p.API.GetConfig(); cfg != nil && cfg.ServiceSettings.SessionLengthWebInHours != nil && *cfg.ServiceSettings.SessionLengthWebInHours > 0 {
+			ttl = int64(*cfg.ServiceSettings.SessionLengthWebInHours) * 3600
+		}
+		_ = p.API.KVSetWithExpiry(sidKey, encoded, ttl)
 	}
 }
 

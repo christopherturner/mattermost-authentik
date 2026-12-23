@@ -672,7 +672,7 @@ class PluginClass {
                     // Redirect while the session is still valid so Mattermost passes
                     // Mattermost-User-Id to /oauth2/logout and all tracked devices are revoked.
                     this.redirectTo(`/plugins/${PLUGIN_ID}/oauth2/logout`);
-                    return typeof Response === 'function' ? new Response(null, { status: 204 }) : { ok: true, status: 204, json: async () => ({}) };
+                    return new Response(null, { status: 204 });
                 }
             }
 
