@@ -424,12 +424,13 @@ func handleUserInfo(w http.ResponseWriter, r *http.Request) {
 
 func handleEndSession(w http.ResponseWriter, r *http.Request) {
 	postLogout := r.URL.Query().Get("post_logout_redirect_uri")
-	if u, err := url.Parse(postLogout); err == nil && (u.Scheme == "http" || u.Scheme == "https") {
-		host := u.Hostname()
-		if host == "localhost" || host == "127.0.0.1" || host == "mattermost" {
-			http.Redirect(w, r, postLogout, http.StatusFound)
-			return
-		}
+	switch postLogout {
+	case "http://localhost:8065/login?no_sso=1":
+		http.Redirect(w, r, "http://localhost:8065/login?no_sso=1", http.StatusFound)
+		return
+	case "http://mattermost:8065/login?no_sso=1":
+		http.Redirect(w, r, "http://mattermost:8065/login?no_sso=1", http.StatusFound)
+		return
 	}
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write([]byte("Logged out"))
