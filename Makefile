@@ -8,7 +8,7 @@ CGO_ENABLED ?= 0
 
 SERVER_PLATFORMS := linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64
 
-.PHONY: all server webapp bundle clean test deploy lint check
+.PHONY: all server webapp bundle package clean test deploy lint check
 
 all: bundle
 
@@ -83,7 +83,10 @@ check: test lint bundle
 	@echo "==> All verification checks passed successfully."
 
 ## Package plugin into .tar.gz bundle for Mattermost upload
-bundle: server webapp
+bundle: server webapp package
+
+## Package prebuilt server and webapp artifacts into .tar.gz bundle
+package:
 	@echo "==> Packaging plugin bundle..."
 	@rm -rf dist
 	@mkdir -p dist/$(PLUGIN_ID)

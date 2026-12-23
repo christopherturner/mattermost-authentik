@@ -9,9 +9,11 @@ export default function LDAPAccountManager() {
     const [users, setUsers] = useState([]);
     const [message, setMessage] = useState(null);
 
-    const loadLDAPUsers = async () => {
+    const loadLDAPUsers = async (clearMessage = true) => {
         setLoading(true);
-        setMessage(null);
+        if (clearMessage) {
+            setMessage(null);
+        }
         try {
             const res = await fetch(`/plugins/${PLUGIN_ID}/api/v1/admin/ldap-users`, {
                 headers: { 'X-Requested-With': 'XMLHttpRequest' },
@@ -60,11 +62,25 @@ export default function LDAPAccountManager() {
             }
 
             const data = await res.json();
-            setMessage({
-                type: 'success',
-                text: `Successfully unlocked ${data.unlocked || 1} account(s). They are now normal accounts that can be managed in System Console or linked to Authentik on login.`,
-            });
-            await loadLDAPUsers();
+            const count = data.unlocked ?? 0;
+            const failed = Array.isArray(data.failed) ? data.failed.length : 0;
+            if (failed > 0 && count === 0) {
+                setMessage({
+                    type: 'danger',
+                    text: `Failed to unlock ${failed} account(s). Check server logs for details.`,
+                });
+            } else if (failed > 0) {
+                setMessage({
+                    type: 'warning',
+                    text: `Unlocked ${count} account(s), but ${failed} failed. Check server logs for details.`,
+                });
+            } else {
+                setMessage({
+                    type: 'success',
+                    text: `Successfully unlocked ${count} account(s). They are now normal accounts that can be managed in System Console or linked to Authentik on login.`,
+                });
+            }
+            await loadLDAPUsers(false);
         } catch (err) {
             setMessage({ type: 'danger', text: err.message });
         } finally {
@@ -99,11 +115,25 @@ export default function LDAPAccountManager() {
             }
 
             const data = await res.json();
-            setMessage({
-                type: 'success',
-                text: `Successfully deactivated ${data.deactivated || 1} account(s).`,
-            });
-            await loadLDAPUsers();
+            const count = data.deactivated ?? 0;
+            const failed = Array.isArray(data.failed) ? data.failed.length : 0;
+            if (failed > 0 && count === 0) {
+                setMessage({
+                    type: 'danger',
+                    text: `Failed to deactivate ${failed} account(s). Check server logs for details.`,
+                });
+            } else if (failed > 0) {
+                setMessage({
+                    type: 'warning',
+                    text: `Deactivated ${count} account(s), but ${failed} failed. Check server logs for details.`,
+                });
+            } else {
+                setMessage({
+                    type: 'success',
+                    text: `Successfully deactivated ${count} account(s).`,
+                });
+            }
+            await loadLDAPUsers(false);
         } catch (err) {
             setMessage({ type: 'danger', text: err.message });
         } finally {
@@ -132,7 +162,7 @@ export default function LDAPAccountManager() {
                 <button
                     type="button"
                     className="btn btn-default btn-sm"
-                    onClick={loadLDAPUsers}
+                    onClick={() => loadLDAPUsers(true)}
                     disabled={loading || actionLoading !== null}
                     style={{ whiteSpace: 'nowrap', marginLeft: '12px' }}
                 >

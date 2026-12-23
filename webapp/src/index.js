@@ -103,7 +103,7 @@ class PluginClass {
         this.maybeAutoRedirectSSO();
 
         // 1. Check if Mattermost rendered the "No sign-in methods enabled" empty state screen
-        const bodyText = (document.body && document.body.innerText) || '';
+        const bodyText = (document.body && document.body.textContent) || '';
         const isNoMethodsScreen = bodyText.includes('sign-in methods enabled');
 
         if (isNoMethodsScreen) {
@@ -123,7 +123,7 @@ class PluginClass {
 
             let targetCard = null;
             for (const c of candidateContainers) {
-                if (c && c.innerText && c.innerText.includes('sign-in methods enabled')) {
+                if (c && c.textContent && c.textContent.includes('sign-in methods enabled')) {
                     targetCard = c;
                     break;
                 }
@@ -384,6 +384,74 @@ class PluginClass {
         this.lockProfileFieldsForAuthentik(currentUser, badgeColor);
     }
 
+    createManagedBadge(id, color) {
+        const badge = document.createElement('span');
+        badge.id = id;
+        badge.style.marginLeft = '8px';
+        badge.style.background = color;
+        badge.style.color = 'white';
+        badge.style.padding = '2px 7px';
+        badge.style.borderRadius = '4px';
+        badge.style.fontSize = '11px';
+        badge.style.fontWeight = '600';
+        badge.style.verticalAlign = 'middle';
+        badge.textContent = 'Managed by Authentik';
+        return badge;
+    }
+
+    lockCollapsedRow(prefix, badgeId, color) {
+        const title = document.getElementById(`${prefix}Title`);
+        const desc = document.getElementById(`${prefix}Desc`);
+        const edit = document.getElementById(`${prefix}Edit`);
+        const sectionMin = (title || desc || edit)?.closest('.section-min');
+        if (!sectionMin) {
+            return { desc: null, sectionMin: null };
+        }
+        sectionMin.style.pointerEvents = 'none';
+        sectionMin.style.cursor = 'default';
+        sectionMin.setAttribute('tabindex', '-1');
+        if (edit) {
+            edit.style.display = 'none';
+        }
+        if (badgeId && desc) {
+            const existingBadge = document.getElementById(badgeId);
+            if (!existingBadge) {
+                desc.appendChild(this.createManagedBadge(badgeId, color));
+            } else {
+                existingBadge.style.backgroundColor = color;
+            }
+        }
+        return { desc, sectionMin };
+    }
+
+    lockExpandedInputs(inputs, noticeId, noticeText) {
+        const activeInputs = inputs.filter(Boolean);
+        if (activeInputs.length === 0) {
+            return;
+        }
+        activeInputs.forEach((input) => {
+            input.disabled = true;
+            input.readOnly = true;
+            input.style.backgroundColor = 'var(--center-channel-color-08, #f5f5f5)';
+            input.style.cursor = 'not-allowed';
+        });
+        const sectionMax = activeInputs[0].closest('.section-max');
+        if (!sectionMax) {
+            return;
+        }
+        const saveBtn = sectionMax.querySelector('#saveSetting') || sectionMax.querySelector('button[type="submit"]');
+        if (saveBtn) {
+            saveBtn.style.display = 'none';
+        }
+        if (!document.getElementById(noticeId)) {
+            const notice = document.createElement('div');
+            notice.id = noticeId;
+            notice.style.cssText = 'margin-top: 12px; padding: 8px 12px; background: rgba(253, 75, 45, 0.1); border-left: 3px solid #FD4B2D; border-radius: 3px; font-size: 13px; color: var(--center-channel-color, #333);';
+            notice.textContent = noticeText;
+            sectionMax.appendChild(notice);
+        }
+    }
+
     lockProfileFieldsForAuthentik(currentUser, badgeColor) {
         if (!currentUser || currentUser.auth_service !== 'authentik') {
             return;
@@ -392,209 +460,47 @@ class PluginClass {
         const color = badgeColor || this.getBadgeColor();
 
         // 1. Lock Full Name
-        // A. Collapsed state
-        const nameTitle = document.getElementById('nameTitle');
-        const nameDesc = document.getElementById('nameDesc');
-        const nameEdit = document.getElementById('nameEdit');
-        const nameSectionMin = (nameTitle || nameDesc || nameEdit)?.closest('.section-min');
-        if (nameSectionMin) {
-            nameSectionMin.style.pointerEvents = 'none';
-            nameSectionMin.style.cursor = 'default';
-            nameSectionMin.setAttribute('tabindex', '-1');
-            if (nameEdit) {
-                nameEdit.style.display = 'none';
-            }
-            const existingBadge = document.getElementById('authentik-name-badge');
-            if (nameDesc && !existingBadge) {
-                const badge = document.createElement('span');
-                badge.id = 'authentik-name-badge';
-                badge.style.marginLeft = '8px';
-                badge.style.background = color;
-                badge.style.color = 'white';
-                badge.style.padding = '2px 7px';
-                badge.style.borderRadius = '4px';
-                badge.style.fontSize = '11px';
-                badge.style.fontWeight = '600';
-                badge.style.verticalAlign = 'middle';
-                badge.innerText = 'Managed by Authentik';
-                nameDesc.appendChild(badge);
-            } else if (existingBadge) {
-                existingBadge.style.backgroundColor = color;
-            }
-        }
-
-        // B. Expanded state (if already rendered)
-        const firstNameInput = document.getElementById('firstName');
-        const lastNameInput = document.getElementById('lastName');
-        if (firstNameInput || lastNameInput) {
-            if (firstNameInput) {
-                firstNameInput.disabled = true;
-                firstNameInput.readOnly = true;
-                firstNameInput.style.backgroundColor = 'var(--center-channel-color-08, #f5f5f5)';
-                firstNameInput.style.cursor = 'not-allowed';
-            }
-            if (lastNameInput) {
-                lastNameInput.disabled = true;
-                lastNameInput.readOnly = true;
-                lastNameInput.style.backgroundColor = 'var(--center-channel-color-08, #f5f5f5)';
-                lastNameInput.style.cursor = 'not-allowed';
-            }
-            const nameSectionMax = (firstNameInput || lastNameInput).closest('.section-max');
-            if (nameSectionMax) {
-                const saveBtn = nameSectionMax.querySelector('#saveSetting') || nameSectionMax.querySelector('button[type="submit"]');
-                if (saveBtn) {
-                    saveBtn.style.display = 'none';
-                }
-                if (!document.getElementById('authentik-name-locked-notice')) {
-                    const notice = document.createElement('div');
-                    notice.id = 'authentik-name-locked-notice';
-                    notice.style.cssText = 'margin-top: 12px; padding: 8px 12px; background: rgba(253, 75, 45, 0.1); border-left: 3px solid #FD4B2D; border-radius: 3px; font-size: 13px; color: var(--center-channel-color, #333);';
-                    notice.innerText = 'First and last names are synchronized with your Authentik account and cannot be modified here.';
-                    nameSectionMax.appendChild(notice);
-                }
-            }
-        }
+        this.lockCollapsedRow('name', 'authentik-name-badge', color);
+        this.lockExpandedInputs(
+            [document.getElementById('firstName'), document.getElementById('lastName')],
+            'authentik-name-locked-notice',
+            'First and last names are synchronized with your Authentik account and cannot be modified here.',
+        );
 
         // 2. Lock Username
-        // A. Collapsed state
-        const usernameTitle = document.getElementById('usernameTitle');
-        const usernameDesc = document.getElementById('usernameDesc');
-        const usernameEdit = document.getElementById('usernameEdit');
-        const usernameSectionMin = (usernameTitle || usernameDesc || usernameEdit)?.closest('.section-min');
-        if (usernameSectionMin) {
-            usernameSectionMin.style.pointerEvents = 'none';
-            usernameSectionMin.style.cursor = 'default';
-            usernameSectionMin.setAttribute('tabindex', '-1');
-            if (usernameEdit) {
-                usernameEdit.style.display = 'none';
-            }
-            const existingBadge = document.getElementById('authentik-username-badge');
-            if (usernameDesc && !existingBadge) {
-                const badge = document.createElement('span');
-                badge.id = 'authentik-username-badge';
-                badge.style.marginLeft = '8px';
-                badge.style.background = color;
-                badge.style.color = 'white';
-                badge.style.padding = '2px 7px';
-                badge.style.borderRadius = '4px';
-                badge.style.fontSize = '11px';
-                badge.style.fontWeight = '600';
-                badge.style.verticalAlign = 'middle';
-                badge.innerText = 'Managed by Authentik';
-                usernameDesc.appendChild(badge);
-            } else if (existingBadge) {
-                existingBadge.style.backgroundColor = color;
-            }
-        }
-
-        // B. Expanded state (if already rendered)
+        this.lockCollapsedRow('username', 'authentik-username-badge', color);
         const usernameInput = document.getElementById('username');
         if (usernameInput && usernameInput.closest('#generalSettings, .user-settings')) {
-            usernameInput.disabled = true;
-            usernameInput.readOnly = true;
-            usernameInput.style.backgroundColor = 'var(--center-channel-color-08, #f5f5f5)';
-            usernameInput.style.cursor = 'not-allowed';
-            const usernameSectionMax = usernameInput.closest('.section-max');
-            if (usernameSectionMax) {
-                const saveBtn = usernameSectionMax.querySelector('#saveSetting') || usernameSectionMax.querySelector('button[type="submit"]');
-                if (saveBtn) {
-                    saveBtn.style.display = 'none';
-                }
-                if (!document.getElementById('authentik-username-locked-notice')) {
-                    const notice = document.createElement('div');
-                    notice.id = 'authentik-username-locked-notice';
-                    notice.style.cssText = 'margin-top: 12px; padding: 8px 12px; background: rgba(253, 75, 45, 0.1); border-left: 3px solid #FD4B2D; border-radius: 3px; font-size: 13px; color: var(--center-channel-color, #333);';
-                    notice.innerText = 'Username is synchronized with your Authentik account and cannot be modified here.';
-                    usernameSectionMax.appendChild(notice);
-                }
-            }
+            this.lockExpandedInputs(
+                [usernameInput],
+                'authentik-username-locked-notice',
+                'Username is synchronized with your Authentik account and cannot be modified here.',
+            );
         }
 
         // 3. Lock native Email row if present and inject email value + badge
-        const emailTitle = document.getElementById('emailTitle');
-        const emailDesc = document.getElementById('emailDesc');
-        const emailEdit = document.getElementById('emailEdit');
-        const emailSectionMin = (emailTitle || emailDesc || emailEdit)?.closest('.section-min');
-        if (emailSectionMin) {
-            emailSectionMin.style.pointerEvents = 'none';
-            emailSectionMin.style.cursor = 'default';
-            emailSectionMin.setAttribute('tabindex', '-1');
-            if (emailEdit) {
-                emailEdit.style.display = 'none';
-            }
-            if (emailDesc) {
-                const badgeId = 'authentik-email-badge';
-                const existingBadge = document.getElementById(badgeId);
-                if (!existingBadge || !emailDesc.textContent.trim()) {
-                    const emailSpan = document.createElement('span');
-                    emailSpan.textContent = currentUser.email || 'No email configured';
-
-                    const badgeSpan = document.createElement('span');
-                    badgeSpan.id = badgeId;
-                    badgeSpan.style.marginLeft = '8px';
-                    badgeSpan.style.background = color;
-                    badgeSpan.style.color = 'white';
-                    badgeSpan.style.padding = '2px 7px';
-                    badgeSpan.style.borderRadius = '4px';
-                    badgeSpan.style.fontSize = '11px';
-                    badgeSpan.style.fontWeight = '600';
-                    badgeSpan.style.verticalAlign = 'middle';
-                    badgeSpan.textContent = 'Managed by Authentik';
-
-                    emailDesc.replaceChildren(emailSpan, document.createTextNode(' '), badgeSpan);
-                } else if (existingBadge) {
-                    existingBadge.style.backgroundColor = color;
-                }
+        const { desc: emailDesc } = this.lockCollapsedRow('email', null, color);
+        if (emailDesc) {
+            const badgeId = 'authentik-email-badge';
+            const existingBadge = document.getElementById(badgeId);
+            if (!existingBadge || !emailDesc.textContent.trim()) {
+                const emailSpan = document.createElement('span');
+                emailSpan.textContent = currentUser.email || 'No email configured';
+                emailDesc.replaceChildren(emailSpan, document.createTextNode(' '), this.createManagedBadge(badgeId, color));
+            } else {
+                existingBadge.style.backgroundColor = color;
             }
         }
-
-        // B. Expanded state for Email (if open)
-        const primaryEmailInput = document.getElementById('primaryEmail');
-        const confirmEmailInput = document.getElementById('confirmEmail');
-        if (primaryEmailInput || confirmEmailInput) {
-            if (primaryEmailInput) {
-                primaryEmailInput.disabled = true;
-                primaryEmailInput.readOnly = true;
-                primaryEmailInput.style.backgroundColor = 'var(--center-channel-color-08, #f5f5f5)';
-                primaryEmailInput.style.cursor = 'not-allowed';
-            }
-            if (confirmEmailInput) {
-                confirmEmailInput.disabled = true;
-                confirmEmailInput.readOnly = true;
-                confirmEmailInput.style.backgroundColor = 'var(--center-channel-color-08, #f5f5f5)';
-                confirmEmailInput.style.cursor = 'not-allowed';
-            }
-            const emailSectionMax = (primaryEmailInput || confirmEmailInput).closest('.section-max');
-            if (emailSectionMax) {
-                const saveBtn = emailSectionMax.querySelector('#saveSetting') || emailSectionMax.querySelector('button[type="submit"]');
-                if (saveBtn) {
-                    saveBtn.style.display = 'none';
-                }
-                if (!document.getElementById('authentik-email-locked-notice')) {
-                    const notice = document.createElement('div');
-                    notice.id = 'authentik-email-locked-notice';
-                    notice.style.cssText = 'margin-top: 12px; padding: 8px 12px; background: rgba(253, 75, 45, 0.1); border-left: 3px solid #FD4B2D; border-radius: 3px; font-size: 13px; color: var(--center-channel-color, #333);';
-                    notice.innerText = 'Email is synchronized with your Authentik account and cannot be modified here.';
-                    emailSectionMax.appendChild(notice);
-                }
-            }
-        }
+        this.lockExpandedInputs(
+            [document.getElementById('primaryEmail'), document.getElementById('confirmEmail')],
+            'authentik-email-locked-notice',
+            'Email is synchronized with your Authentik account and cannot be modified here.',
+        );
 
         // 4. Lock native Password row in Security settings (no badge to prevent text box overflow)
-        const passwordTitle = document.getElementById('passwordTitle');
-        const passwordDesc = document.getElementById('passwordDesc');
-        const passwordEdit = document.getElementById('passwordEdit');
-        const passwordSectionMin = (passwordTitle || passwordDesc || passwordEdit)?.closest('.section-min');
-        if (passwordSectionMin) {
-            passwordSectionMin.style.pointerEvents = 'none';
-            passwordSectionMin.style.cursor = 'default';
-            passwordSectionMin.setAttribute('tabindex', '-1');
-            if (passwordEdit) {
-                passwordEdit.style.display = 'none';
-            }
-            if (passwordDesc) {
-                passwordDesc.innerText = 'Login occurs through Authentik. Password cannot be updated.';
-            }
+        const { desc: passwordDesc } = this.lockCollapsedRow('password', null, color);
+        if (passwordDesc) {
+            passwordDesc.textContent = 'Login occurs through Authentik. Password cannot be updated.';
         }
 
         // 5. Hide native Sign-in Method row if present (replaced by Authentik SSO banner)
@@ -699,6 +605,16 @@ class PluginClass {
                 this.reactRoot = null;
             }
             btnContainer.remove();
+        }
+
+        const emptyCard = document.getElementById('mattermost-authentik-empty-state-card');
+        if (emptyCard) {
+            emptyCard.remove();
+        }
+
+        const customStyles = document.getElementById('authentik-custom-styles');
+        if (customStyles) {
+            customStyles.remove();
         }
 
         const profileRow = document.getElementById('authentik-profile-email-row');

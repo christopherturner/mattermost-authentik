@@ -53,6 +53,19 @@ describe('PluginClass routing and SLO hooks', () => {
         expect(originalFetch).toHaveBeenCalledWith('/test');
     });
 
+    test('uninitialize removes injected empty-state card and custom styles', () => {
+        document.body.innerHTML = '<div id="mattermost-authentik-empty-state-card"></div>';
+        const style = document.createElement('style');
+        style.id = 'authentik-custom-styles';
+        document.head.appendChild(style);
+
+        const plugin = new PluginClass();
+        plugin.uninitialize();
+
+        expect(document.getElementById('mattermost-authentik-empty-state-card')).toBeNull();
+        expect(document.getElementById('authentik-custom-styles')).toBeNull();
+    });
+
     test('lockProfileFieldsForAuthentik renders safe email badge DOM with custom button color', () => {
         document.body.innerHTML = `
             <div class="section-min">

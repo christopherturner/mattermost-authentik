@@ -98,6 +98,25 @@ func (p *Plugin) trackUserSession(userID, sessionID, sid string, expiresAt int64
 	}
 }
 
+func (p *Plugin) sessionTTLSeconds() int64 {
+	if p.API != nil {
+		if cfg := p.API.GetConfig(); cfg != nil && cfg.ServiceSettings.SessionLengthWebInHours != nil && *cfg.ServiceSettings.SessionLengthWebInHours > 0 {
+			return int64(*cfg.ServiceSettings.SessionLengthWebInHours) * 3600
+		}
+	}
+	return 720 * 3600 // default 30 days matching Mattermost SessionLengthWebInHours
+}
+
+func (p *Plugin) tryRevokeSession(sessionID string) error {
+	if err := p.API.RevokeSession(sessionID); err != nil {
+		// If the session is already gone, treat it as revoked; otherwise return error so caller retains for retry.
+		if _, getErr := p.API.GetSession(sessionID); getErr == nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func (p *Plugin) revokeUserSessions(userID string) (int, error) {
 	if p.API == nil || userID == "" {
 		return 0, nil
@@ -123,16 +142,13 @@ func (p *Plugin) revokeUserSessions(userID string) (int, error) {
 		if s.ExpiresAt <= now {
 			continue
 		}
-		if err := p.API.RevokeSession(s.SessionID); err != nil {
-			// If the session is already gone, treat it as revoked; otherwise retain for retry.
-			if _, getErr := p.API.GetSession(s.SessionID); getErr == nil {
-				p.API.LogWarn("Failed to revoke Mattermost session during SLO", "session_id", s.SessionID, "error", err.Error())
-				remaining = append(remaining, s)
-				if firstErr == nil {
-					firstErr = fmt.Errorf("failed to revoke session %s: %s", s.SessionID, err.Error())
-				}
-				continue
+		if err := p.tryRevokeSession(s.SessionID); err != nil {
+			p.API.LogWarn("Failed to revoke Mattermost session during SLO", "session_id", s.SessionID, "error", err.Error())
+			remaining = append(remaining, s)
+			if firstErr == nil {
+				firstErr = fmt.Errorf("failed to revoke session %s: %s", s.SessionID, err.Error())
 			}
+			continue
 		}
 		revoked++
 		if s.SID != "" {
@@ -184,11 +200,7 @@ func (p *Plugin) removeSessionFromSID(sid, sessionID string) {
 		return
 	}
 	if encoded, err := json.Marshal(remaining); err == nil {
-		ttl := int64(720 * 3600) // default 30 days matching Mattermost SessionLengthWebInHours
-		if cfg := p.API.GetConfig(); cfg != nil && cfg.ServiceSettings.SessionLengthWebInHours != nil && *cfg.ServiceSettings.SessionLengthWebInHours > 0 {
-			ttl = int64(*cfg.ServiceSettings.SessionLengthWebInHours) * 3600
-		}
-		_ = p.API.KVSetWithExpiry(sidKey, encoded, ttl)
+		_ = p.API.KVSetWithExpiry(sidKey, encoded, p.sessionTTLSeconds())
 	}
 }
 
@@ -214,20 +226,18 @@ func (p *Plugin) revokeSessionBySID(sid string) (bool, error) {
 		if sessionID == "" {
 			continue
 		}
-		if err := p.API.RevokeSession(sessionID); err != nil {
-			if _, getErr := p.API.GetSession(sessionID); getErr == nil {
-				p.API.LogWarn("Failed to revoke Mattermost session by OIDC sid", "sid", sid, "session_id", sessionID, "error", err.Error())
-				remaining = append(remaining, sessionID)
-				if firstErr == nil {
-					firstErr = fmt.Errorf("failed to revoke session %s: %s", sessionID, err.Error())
-				}
+		if err := p.tryRevokeSession(sessionID); err != nil {
+			p.API.LogWarn("Failed to revoke Mattermost session by OIDC sid", "sid", sid, "session_id", sessionID, "error", err.Error())
+			remaining = append(remaining, sessionID)
+			if firstErr == nil {
+				firstErr = fmt.Errorf("failed to revoke session %s: %s", sessionID, err.Error())
 			}
 		}
 	}
 
 	if len(remaining) > 0 {
 		if encoded, err := json.Marshal(remaining); err == nil {
-			_ = p.API.KVSetWithExpiry(kvKey, encoded, 3600)
+			_ = p.API.KVSetWithExpiry(kvKey, encoded, p.sessionTTLSeconds())
 		}
 		return true, firstErr
 	}
