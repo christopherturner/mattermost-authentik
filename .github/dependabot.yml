@@ -33,3 +33,8 @@ updates:
       # Babel 8 packages require @babel/core 8 which is not yet stable
       - dependency-name: "@babel/*"
         update-types: ["version-update:semver-major"]
+      # eslint-plugin-react 7.37.5 peer-depends on eslint <=9.x
+      - dependency-name: "eslint"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "@eslint/js"
+        update-types: ["version-update:semver-major"]
