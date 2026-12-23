@@ -76,4 +76,12 @@ func TestGetClientIP(t *testing.T) {
 		req.RemoteAddr = "192.0.2.55:54321"
 		assert.Equal(t, "192.0.2.55", getClientIP(req))
 	})
+
+	t.Run("ignores spoofed proxy headers from untrusted public RemoteAddr", func(t *testing.T) {
+		req := httptest.NewRequest("GET", "/", nil)
+		req.Header.Set("X-Forwarded-For", "198.51.100.10")
+		req.Header.Set("X-Real-IP", "198.51.100.20")
+		req.RemoteAddr = "203.0.113.5:44321"
+		assert.Equal(t, "203.0.113.5", getClientIP(req))
+	})
 }

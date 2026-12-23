@@ -71,6 +71,23 @@ func (p *Plugin) handleGetLDAPUsers(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// decodeLDAPUserIDs decodes an optional JSON body containing {"user_ids": [...]}.
+// Unknown fields or malformed JSON return an error so typos never silently target all LDAP users.
+func decodeLDAPUserIDs(r *http.Request) ([]string, error) {
+	if r.Body == nil {
+		return nil, nil
+	}
+	var req struct {
+		UserIDs []string `json:"user_ids"`
+	}
+	dec := json.NewDecoder(io.LimitReader(r.Body, 1<<20))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&req); err != nil && err != io.EOF {
+		return nil, err
+	}
+	return req.UserIDs, nil
+}
+
 // handleUnlockLDAPUsers removes the "ldap" auth_service lock from specified or all LDAP users.
 // This sets auth_service = "" and auth_data = nil, restoring normal email status so they can
 // be edited/deactivated in the GUI or seamlessly linked to Authentik on next login.
@@ -79,12 +96,11 @@ func (p *Plugin) handleUnlockLDAPUsers(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var req struct {
-		UserIDs []string `json:"user_ids"` // optional: if empty, unlocks all active ldap users
+	targetIDs, err := decodeLDAPUserIDs(r)
+	if err != nil {
+		http.Error(w, "Invalid request body: expected {\"user_ids\": [...]}", http.StatusBadRequest)
+		return
 	}
-	_ = json.NewDecoder(r.Body).Decode(&req)
-
-	targetIDs := req.UserIDs
 	if len(targetIDs) == 0 {
 		for _, u := range p.getActiveLDAPUsers() {
 			targetIDs = append(targetIDs, u.Id)
@@ -123,12 +139,11 @@ func (p *Plugin) handleDeactivateLDAPUsers(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	var req struct {
-		UserIDs []string `json:"user_ids"`
+	targetIDs, err := decodeLDAPUserIDs(r)
+	if err != nil {
+		http.Error(w, "Invalid request body: expected {\"user_ids\": [...]}", http.StatusBadRequest)
+		return
 	}
-	_ = json.NewDecoder(r.Body).Decode(&req)
-
-	targetIDs := req.UserIDs
 	if len(targetIDs) == 0 {
 		for _, u := range p.getActiveLDAPUsers() {
 			targetIDs = append(targetIDs, u.Id)

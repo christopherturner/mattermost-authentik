@@ -17,6 +17,7 @@ server:
 	@echo "==> Building server binaries..."
 	@mkdir -p server/dist
 	@cd server && \
+	set -e; \
 	for platform in $(SERVER_PLATFORMS); do \
 		os=$$(echo $$platform | cut -d'/' -f1); \
 		arch=$$(echo $$platform | cut -d'/' -f2); \

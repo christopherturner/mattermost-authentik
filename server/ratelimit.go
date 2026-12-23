@@ -83,21 +83,26 @@ func (l *ipRateLimiter) Allow(key string) bool {
 	return true
 }
 
-// getClientIP extracts the client IP address from proxy headers or RemoteAddr.
+// getClientIP extracts the client IP address from RemoteAddr, trusting proxy headers
+// only when the immediate peer is a loopback or private (reverse proxy) address.
 func getClientIP(r *http.Request) string {
-	if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
-		first := strings.TrimSpace(strings.SplitN(xff, ",", 2)[0])
-		if ip := net.ParseIP(first); ip != nil {
-			return ip.String()
-		}
-	}
-	if xri := strings.TrimSpace(r.Header.Get("X-Real-IP")); xri != "" {
-		if ip := net.ParseIP(xri); ip != nil {
-			return ip.String()
-		}
-	}
+	remoteHost := r.RemoteAddr
 	if host, _, err := net.SplitHostPort(r.RemoteAddr); err == nil {
-		return host
+		remoteHost = host
 	}
-	return r.RemoteAddr
+	remoteIP := net.ParseIP(strings.Trim(remoteHost, "[]"))
+	if remoteIP != nil && (remoteIP.IsLoopback() || remoteIP.IsPrivate()) {
+		if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
+			first := strings.TrimSpace(strings.SplitN(xff, ",", 2)[0])
+			if ip := net.ParseIP(first); ip != nil {
+				return ip.String()
+			}
+		}
+		if xri := strings.TrimSpace(r.Header.Get("X-Real-IP")); xri != "" {
+			if ip := net.ParseIP(xri); ip != nil {
+				return ip.String()
+			}
+		}
+	}
+	return remoteHost
 }
