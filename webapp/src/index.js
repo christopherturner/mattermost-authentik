@@ -306,21 +306,61 @@ class PluginClass {
                 row.style.cursor = 'default';
                 row.style.background = 'transparent';
 
-                row.innerHTML = `
-                    <div class="user-settings__row" style="display: flex; justify-content: space-between; align-items: center;">
-                        <div>
-                            <div class="user-settings__title" style="font-weight: 600; font-size: 14px; margin-bottom: 4px;">Sign-in Method</div>
-                            <div class="user-settings__desc" style="color: var(--center-channel-color-72, #555); font-size: 13px;">
-                                <span>Authentik Single Sign-On (OIDC)</span>
-                                <span id="authentik-active-badge" style="margin-left: 8px; background: ${badgeColor}; color: white; padding: 2px 7px; border-radius: 4px; font-size: 11px; font-weight: 600;">Active</span>
-                                <div style="margin-top: 4px; font-size: 12px; color: var(--center-channel-color-56, #888); line-height: 1.5;">
-                                    <div>Authentik Username: <strong>${this.escapeHtml(currentUser.username)}</strong></div>
-                                    <div>Authentik Email: <strong>${this.escapeHtml(currentUser.email)}</strong></div>
-                                </div>
-                            </div>
-                        </div>
-                    </div>
-                `;
+                const wrapper = document.createElement('div');
+                wrapper.className = 'user-settings__row';
+                wrapper.style.display = 'flex';
+                wrapper.style.justifyContent = 'space-between';
+                wrapper.style.alignItems = 'center';
+
+                const inner = document.createElement('div');
+
+                const titleEl = document.createElement('div');
+                titleEl.className = 'user-settings__title';
+                titleEl.style.fontWeight = '600';
+                titleEl.style.fontSize = '14px';
+                titleEl.style.marginBottom = '4px';
+                titleEl.textContent = 'Sign-in Method';
+
+                const descEl = document.createElement('div');
+                descEl.className = 'user-settings__desc';
+                descEl.style.color = 'var(--center-channel-color-72, #555)';
+                descEl.style.fontSize = '13px';
+
+                const ssoLabel = document.createElement('span');
+                ssoLabel.textContent = 'Authentik Single Sign-On (OIDC)';
+
+                const activeBadge = document.createElement('span');
+                activeBadge.id = 'authentik-active-badge';
+                activeBadge.style.marginLeft = '8px';
+                activeBadge.style.background = badgeColor;
+                activeBadge.style.color = 'white';
+                activeBadge.style.padding = '2px 7px';
+                activeBadge.style.borderRadius = '4px';
+                activeBadge.style.fontSize = '11px';
+                activeBadge.style.fontWeight = '600';
+                activeBadge.textContent = 'Active';
+
+                const metaEl = document.createElement('div');
+                metaEl.style.marginTop = '4px';
+                metaEl.style.fontSize = '12px';
+                metaEl.style.color = 'var(--center-channel-color-56, #888)';
+                metaEl.style.lineHeight = '1.5';
+
+                const usernameLine = document.createElement('div');
+                const usernameStrong = document.createElement('strong');
+                usernameStrong.textContent = currentUser.username || '';
+                usernameLine.append(document.createTextNode('Authentik Username: '), usernameStrong);
+
+                const emailLine = document.createElement('div');
+                const emailStrong = document.createElement('strong');
+                emailStrong.textContent = currentUser.email || '';
+                emailLine.append(document.createTextNode('Authentik Email: '), emailStrong);
+
+                metaEl.append(usernameLine, emailLine);
+                descEl.append(ssoLabel, document.createTextNode(' '), activeBadge, metaEl);
+                inner.append(titleEl, descEl);
+                wrapper.appendChild(inner);
+                row.replaceChildren(wrapper);
 
                 if (passwordSectionMin && passwordSectionMin.parentNode) {
                     passwordSectionMin.parentNode.insertBefore(row, passwordSectionMin);
@@ -368,7 +408,14 @@ class PluginClass {
             if (nameDesc && !existingBadge) {
                 const badge = document.createElement('span');
                 badge.id = 'authentik-name-badge';
-                badge.style.cssText = `margin-left: 8px; background: ${color}; color: white; padding: 2px 7px; border-radius: 4px; font-size: 11px; font-weight: 600; vertical-align: middle;`;
+                badge.style.marginLeft = '8px';
+                badge.style.background = color;
+                badge.style.color = 'white';
+                badge.style.padding = '2px 7px';
+                badge.style.borderRadius = '4px';
+                badge.style.fontSize = '11px';
+                badge.style.fontWeight = '600';
+                badge.style.verticalAlign = 'middle';
                 badge.innerText = 'Managed by Authentik';
                 nameDesc.appendChild(badge);
             } else if (existingBadge) {
@@ -425,7 +472,14 @@ class PluginClass {
             if (usernameDesc && !existingBadge) {
                 const badge = document.createElement('span');
                 badge.id = 'authentik-username-badge';
-                badge.style.cssText = `margin-left: 8px; background: ${color}; color: white; padding: 2px 7px; border-radius: 4px; font-size: 11px; font-weight: 600; vertical-align: middle;`;
+                badge.style.marginLeft = '8px';
+                badge.style.background = color;
+                badge.style.color = 'white';
+                badge.style.padding = '2px 7px';
+                badge.style.borderRadius = '4px';
+                badge.style.fontSize = '11px';
+                badge.style.fontWeight = '600';
+                badge.style.verticalAlign = 'middle';
                 badge.innerText = 'Managed by Authentik';
                 usernameDesc.appendChild(badge);
             } else if (existingBadge) {
@@ -551,16 +605,6 @@ class PluginClass {
         if (signinSectionMin) {
             signinSectionMin.style.display = 'none';
         }
-    }
-
-    escapeHtml(str) {
-        if (!str) return '';
-        return String(str)
-            .replace(/&/g, '&amp;')
-            .replace(/</g, '&lt;')
-            .replace(/>/g, '&gt;')
-            .replace(/"/g, '&quot;')
-            .replace(/'/g, '&#39;');
     }
 
     isAutoRedirectEligible() {

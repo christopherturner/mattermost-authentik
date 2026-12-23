@@ -146,6 +146,33 @@ func TestHandleUnlockLDAPUsers(t *testing.T) {
 	assert.Empty(t, resp.Failed)
 }
 
+func TestHandleLDAPMutationEndpoints_RejectInvalidJSON(t *testing.T) {
+	p, api := setupTestPluginWithAPI()
+	api.On("HasPermissionTo", "admin-user-id", model.PermissionManageSystem).Return(true)
+
+	paths := []string{"/api/v1/admin/unlock-ldap", "/api/v1/admin/deactivate-ldap"}
+	bodies := []struct {
+		name string
+		body string
+	}{
+		{"malformed JSON", `{invalid`},
+		{"unknown field typo", `{"user_id": ["u1"]}`},
+	}
+
+	for _, path := range paths {
+		for _, tc := range bodies {
+			t.Run(path+" "+tc.name, func(t *testing.T) {
+				req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(tc.body))
+				req.Header.Set("Mattermost-User-Id", "admin-user-id")
+				w := httptest.NewRecorder()
+				p.router.ServeHTTP(w, req)
+				assert.Equal(t, http.StatusBadRequest, w.Code)
+			})
+		}
+	}
+	api.AssertNotCalled(t, "GetUsers", mock.Anything)
+}
+
 func TestCheckTLSCertificate(t *testing.T) {
 	p := &Plugin{}
 
