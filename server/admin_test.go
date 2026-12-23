@@ -324,6 +324,56 @@ func TestHandleDiagnoseConnection(t *testing.T) {
 		assert.Contains(t, jwksStep.Details, "does not match issuer origin")
 	})
 
+	t.Run("rejects mismatched token_endpoint host when jwks_uri is valid (SSRF prevention)", func(t *testing.T) {
+		var mockOIDC *httptest.Server
+		mockOIDC = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/.well-known/openid-configuration":
+				_ = json.NewEncoder(w).Encode(map[string]interface{}{
+					"issuer":         mockOIDC.URL,
+					"jwks_uri":       mockOIDC.URL + "/jwks/",
+					"token_endpoint": "http://169.254.169.254/token",
+				})
+			case "/jwks/":
+				_ = json.NewEncoder(w).Encode(map[string]interface{}{
+					"keys": []map[string]interface{}{{"kty": "RSA", "kid": "k1"}},
+				})
+			default:
+				w.WriteHeader(http.StatusNotFound)
+			}
+		}))
+		defer mockOIDC.Close()
+
+		p, api := setupTestPluginWithAPI()
+		api.On("HasPermissionTo", "admin-user-id", model.PermissionManageSystem).Return(true)
+		p.setConfiguration(&Configuration{
+			IssuerURL:    mockOIDC.URL,
+			ClientID:     "client-id",
+			ClientSecret: "client-secret",
+		})
+
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/admin/diagnose", strings.NewReader("{}"))
+		req.Header.Set("Mattermost-User-Id", "admin-user-id")
+		w := httptest.NewRecorder()
+		p.router.ServeHTTP(w, req)
+
+		assert.Equal(t, http.StatusOK, w.Code)
+		var resp DiagnosticResponse
+		require.NoError(t, json.NewDecoder(w.Body).Decode(&resp))
+		assert.False(t, resp.Success)
+
+		var tokenStep *DiagnosticStep
+		for i := range resp.Steps {
+			if resp.Steps[i].Name == "Client ID & Secret Credentials" {
+				tokenStep = &resp.Steps[i]
+				break
+			}
+		}
+		require.NotNil(t, tokenStep)
+		assert.Equal(t, "error", tokenStep.Status)
+		assert.Contains(t, tokenStep.Details, "does not match issuer origin")
+	})
+
 	t.Run("successful full diagnostic", func(t *testing.T) {
 		var mockOIDC *httptest.Server
 		mockOIDC = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

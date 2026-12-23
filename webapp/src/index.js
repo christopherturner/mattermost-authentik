@@ -642,6 +642,10 @@ class PluginClass {
         });
     }
 
+    redirectTo(url) {
+        window.location.assign(url);
+    }
+
     setupLogoutInterceptor() {
         if (typeof window === 'undefined' || typeof window.fetch !== 'function' || this.originalFetch) {
             return;
@@ -667,7 +671,7 @@ class PluginClass {
             if (isLogoutCall && isAuthentikUser && response && response.ok) {
                 const cfg = await this.fetchPluginConfig();
                 if (cfg && cfg.enable_slo) {
-                    window.location.assign(`/plugins/${PLUGIN_ID}/oauth2/logout`);
+                    this.redirectTo(`/plugins/${PLUGIN_ID}/oauth2/logout`);
                 }
             }
 

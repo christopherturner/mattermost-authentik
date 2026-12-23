@@ -3,6 +3,7 @@
     "Plugins": {
       "io.christopherturner.mattermost-authentik": {
         "enable": true,
+        "enableslo": true,
         "authentikurl": "http://localhost:9000",
         "applicationslug": "mattermost",
         "clientid": "mattermost-real-client-id",

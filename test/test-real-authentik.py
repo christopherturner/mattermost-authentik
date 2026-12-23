@@ -51,8 +51,14 @@ def wait_for_services():
             with urllib.request.urlopen(f"{AUTHENTIK_URL}/api/v3/root/config/"):
                 with urllib.request.urlopen(f"{MATTERMOST_URL}/api/v4/system/ping"):
                     flows = ak_api("/flows/instances/").get("results", [])
-                    if any(f.get("slug") == "default-provider-authorization-implicit-consent" for f in flows):
-                        print("Services and default flows are healthy and responsive.")
+                    mappings = ak_api("/propertymappings/provider/scope/").get("results", [])
+                    scopes = {m.get("scope_name") for m in mappings}
+                    if (
+                        any(f.get("slug") == "default-provider-authorization-implicit-consent" for f in flows)
+                        and "openid" in scopes
+                        and "profile" in scopes
+                    ):
+                        print("Services, default flows, and scope mappings are healthy and responsive.")
                         return
         except Exception:
             pass
@@ -77,6 +83,9 @@ def setup_authentik():
 
     # 3. Fetch and Configure Scope Mappings
     mappings = ak_api("/propertymappings/provider/scope/")["results"]
+    base_pks = [m["pk"] for m in mappings if m["scope_name"] in ["openid", "profile"]]
+    if len(base_pks) < 2:
+        raise RuntimeError(f"Expected openid and profile scope mappings, found: {[m['scope_name'] for m in mappings]}")
     verified_email_mapping = next((m for m in mappings if m["name"] == "Mattermost Verified Email Mapping"), None)
     if not verified_email_mapping:
         verified_email_mapping = ak_api("/propertymappings/provider/scope/", {
@@ -84,7 +93,7 @@ def setup_authentik():
             "scope_name": "email",
             "expression": "return {\n    \"email\": request.user.email,\n    \"email_verified\": True\n}"
         }, method="POST")
-    scope_pks = [m["pk"] for m in mappings if m["scope_name"] in ["openid", "profile"]] + [verified_email_mapping["pk"]]
+    scope_pks = base_pks + [verified_email_mapping["pk"]]
 
     # 4. Create or Update OAuth2 Provider
     providers = ak_api("/providers/oauth2/")["results"]
@@ -155,10 +164,13 @@ def setup_authentik():
         raise RuntimeError(f"Group '{ADMIN_GROUP_NAME}' not found in Authentik.")
 
     if akadmin:
-        try:
-            ak_api(f"/core/groups/{admin_group['pk']}/add_user/", {"pk": akadmin["pk"]}, method="POST")
-        except Exception:
-            pass
+        existing_groups = akadmin.get("groups", [])
+        if admin_group["pk"] not in existing_groups:
+            try:
+                ak_api(f"/core/groups/{admin_group['pk']}/add_user/", {"pk": akadmin["pk"]}, method="POST")
+            except RuntimeError as e:
+                if "already" not in str(e).lower():
+                    raise
 
     return {
         "admin_user_pk": akadmin["pk"] if akadmin else None,
@@ -168,24 +180,25 @@ def setup_authentik():
 
 def configure_mattermost():
     print("\n--- Applying Plugin Configuration to Mattermost ---")
+    compose_file = os.path.join(os.path.dirname(__file__), "docker-compose.real-authentik.yml")
     config_file = os.path.join(os.path.dirname(__file__), "plugin-real-authentik-config.json")
-    subprocess.run(["docker", "cp", config_file, "test-mattermost-1:/tmp/patch.json"], check=True)
-    subprocess.run(["docker", "exec", "test-mattermost-1", "mmctl", "--local", "config", "patch", "/tmp/patch.json"], check=True)
-    subprocess.run(["docker", "exec", "test-mattermost-1", "mmctl", "--local", "plugin", "disable", "io.christopherturner.mattermost-authentik"], check=True, stdout=subprocess.DEVNULL)
-    subprocess.run(["docker", "exec", "test-mattermost-1", "mmctl", "--local", "plugin", "enable", "io.christopherturner.mattermost-authentik"], check=True, stdout=subprocess.DEVNULL)
+    cid = subprocess.check_output(
+        ["docker", "compose", "-f", compose_file, "ps", "-q", "mattermost"],
+        text=True,
+    ).strip()
+    if not cid:
+        raise RuntimeError("Could not locate running Mattermost container from compose stack.")
+    subprocess.run(["docker", "cp", config_file, f"{cid}:/tmp/patch.json"], check=True)
+    subprocess.run(["docker", "compose", "-f", compose_file, "exec", "-T", "mattermost", "mmctl", "--local", "config", "patch", "/tmp/patch.json"], check=True)
+    subprocess.run(["docker", "compose", "-f", compose_file, "exec", "-T", "mattermost", "mmctl", "--local", "plugin", "disable", "io.christopherturner.mattermost-authentik"], check=True, stdout=subprocess.DEVNULL)
+    subprocess.run(["docker", "compose", "-f", compose_file, "exec", "-T", "mattermost", "mmctl", "--local", "plugin", "enable", "io.christopherturner.mattermost-authentik"], check=True, stdout=subprocess.DEVNULL)
     time.sleep(1)
     print("Mattermost plugin configured and reloaded.")
 
-class LocalhostCookiePolicy(http.cookiejar.DefaultCookiePolicy):
-    def return_ok_secure(self, cookie, request):
-        return True
+from e2e_common import LocalhostCookiePolicy, NoRedirect, verify_webapp_bundle_and_config
 
 def execute_login(username, password):
     cj = http.cookiejar.CookieJar(LocalhostCookiePolicy())
-    class NoRedirect(urllib.request.HTTPRedirectHandler):
-        def redirect_request(self, req, fp, code, msg, headers, newurl):
-            return None
-
     opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(cj), NoRedirect())
 
     # Step 1: Connect
@@ -291,6 +304,8 @@ def run_tests():
     print(f"   [PASS] Username:   {user['username']}")
     print(f"   [PASS] Roles:      {roles}")
     assert "system_admin" in roles, "Admin user must have system_admin role!"
+    print("\n>>> Verify Public Plugin Config & Webapp Bundle")
+    verify_webapp_bundle_and_config(opener, MATTERMOST_URL)
 
     # Verify Admin Diagnose Endpoint
     diag_req = urllib.request.Request(
@@ -338,21 +353,62 @@ def run_tests():
         assert e.code == 403, f"Expected HTTP 403, got {e.code}"
         print("   [PASS] Non-admin correctly rejected from admin endpoint (HTTP 403).")
 
+    def login_expecting_admin(expect_admin):
+        last_roles = ""
+        last_opener = None
+        for attempt in range(1, 6):
+            op, _, usr = execute_login("standarduser", "StandardUserPassword123!")
+            last_roles = usr.get("roles", "")
+            last_opener = op
+            if ("system_admin" in last_roles) == expect_admin:
+                return last_opener, last_roles
+            time.sleep(1.5)
+        return last_opener, last_roles
+
     # Phase 3: Dynamic Role Promotion
     print("\n>>> Phase 3: Dynamic Promotion (Adding 'standarduser' to 'authentik Admins')")
-    ak_api(f"/core/users/{meta['std_user_pk']}/", {"groups": [meta["admin_group_pk"]]}, method="PATCH")
-    _, _, user = execute_login("standarduser", "StandardUserPassword123!")
-    roles = user.get("roles", "")
+    ak_api(f"/core/groups/{meta['admin_group_pk']}/add_user/", {"pk": meta["std_user_pk"]}, method="POST")
+    _, roles = login_expecting_admin(True)
     print(f"   [PASS] Roles after promotion: {roles}")
-    assert "system_admin" in roles, "Expected system_admin role after adding to admin group!"
+    if "system_admin" not in roles:
+        current_groups = ak_api(f"/core/users/{meta['std_user_pk']}/").get("groups")
+        raise AssertionError(f"Expected system_admin role after adding to admin group! Authentik groups={current_groups}")
 
     # Phase 4: Dynamic Role Revocation
     print("\n>>> Phase 4: Dynamic Demotion (Removing 'standarduser' from 'authentik Admins')")
-    ak_api(f"/core/users/{meta['std_user_pk']}/", {"groups": []}, method="PATCH")
-    _, _, user = execute_login("standarduser", "StandardUserPassword123!")
-    roles = user.get("roles", "")
+    ak_api(f"/core/groups/{meta['admin_group_pk']}/remove_user/", {"pk": meta["std_user_pk"]}, method="POST")
+    std_opener, roles = login_expecting_admin(False)
     print(f"   [PASS] Roles after demotion: {roles}")
-    assert "system_admin" not in roles, "Expected system_admin to be removed after removal from group!"
+    if "system_admin" in roles:
+        current_groups = ak_api(f"/core/users/{meta['std_user_pk']}/").get("groups")
+        raise AssertionError(f"Expected system_admin to be removed after removal from group! Authentik groups={current_groups}")
+
+    # Phase 5: Single Logout (RP-initiated redirect + session revocation)
+    print("\n>>> Phase 5: Test OIDC Logout Endpoint & Session Revocation")
+    logout_opener = urllib.request.build_opener(NoRedirect())
+    cookie_header = next((v for k, v in std_opener.addheaders if k == "Cookie"), "")
+    logout_req = urllib.request.Request(
+        f"{MATTERMOST_URL}/plugins/io.christopherturner.mattermost-authentik/oauth2/logout",
+        headers={"Cookie": cookie_header},
+    )
+    location = ""
+    try:
+        resp = logout_opener.open(logout_req)
+        location = resp.geturl()
+    except urllib.error.HTTPError as e:
+        location = e.headers.get("Location") or ""
+
+    assert "/end-session/" in location and "post_logout_redirect_uri=" in location, (
+        f"Expected redirect to Authentik end-session endpoint, got: {location}"
+    )
+    print(f"   [PASS] /oauth2/logout redirected to Authentik end-session: {location}")
+
+    try:
+        std_opener.open(urllib.request.Request(f"{MATTERMOST_URL}/api/v4/users/me"))
+        raise AssertionError("Session remained valid after /oauth2/logout!")
+    except urllib.error.HTTPError as e:
+        assert e.code == 401, f"Expected HTTP 401 after logout, got {e.code}"
+        print("   [PASS] Session revoked after /oauth2/logout (HTTP 401 on /api/v4/users/me).")
 
     print("\n=======================================================")
     print("ALL TESTS PASSED: 100% verified against real Authentik!")

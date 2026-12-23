@@ -52,4 +52,121 @@ describe('PluginClass routing and SLO hooks', () => {
         await window.fetch('/test');
         expect(originalFetch).toHaveBeenCalledWith('/test');
     });
+
+    test('lockProfileFieldsForAuthentik renders safe email badge DOM with custom button color', () => {
+        document.body.innerHTML = `
+            <div class="section-min">
+                <span id="emailTitle">Email</span>
+                <span id="emailDesc"></span>
+                <button id="emailEdit">Edit</button>
+            </div>
+        `;
+        const plugin = new PluginClass();
+        const customColor = '#123456';
+        plugin.lockProfileFieldsForAuthentik(
+            { auth_service: 'authentik', email: '<img src=x onerror=alert(1)>@example.com' },
+            customColor,
+        );
+
+        const emailDesc = document.getElementById('emailDesc');
+        expect(emailDesc.querySelector('img')).toBeNull();
+        expect(emailDesc.textContent).toContain('<img src=x onerror=alert(1)>@example.com');
+        const badge = document.getElementById('authentik-email-badge');
+        expect(badge).not.toBeNull();
+        expect(badge.textContent).toBe('Managed by Authentik');
+        expect(badge.style.background).toBe('rgb(18, 52, 86)');
+        expect(document.getElementById('emailEdit').style.display).toBe('none');
+        document.body.innerHTML = '';
+    });
+
+    test('enhanceProfileAndSecurityEmail injects Security SSO banner for Authentik users', () => {
+        document.body.innerHTML = `
+            <div id="securitySettings">
+                <div class="user-settings">
+                    <div class="section-min">
+                        <span id="passwordTitle">Password</span>
+                        <span id="passwordDesc"></span>
+                        <button id="passwordEdit">Edit</button>
+                    </div>
+                </div>
+            </div>
+        `;
+        const plugin = new PluginClass();
+        plugin.pluginConfig = { button_color: '#FD4B2D' };
+        plugin.store = {
+            getState: () => ({
+                entities: {
+                    users: {
+                        currentUserId: 'u1',
+                        profiles: {
+                            u1: { id: 'u1', auth_service: 'authentik', username: 'alice', email: 'alice@example.com' },
+                        },
+                    },
+                },
+            }),
+        };
+
+        plugin.enhanceProfileAndSecurityEmail();
+
+        const row = document.getElementById('authentik-security-sso-row');
+        expect(row).not.toBeNull();
+        expect(row.textContent).toContain('Authentik Single Sign-On (OIDC)');
+        expect(row.textContent).toContain('alice');
+        expect(row.textContent).toContain('alice@example.com');
+        expect(document.getElementById('passwordEdit').style.display).toBe('none');
+        document.body.innerHTML = '';
+    });
+
+    test('setupLogoutInterceptor only triggers SLO redirect for authentik users with enable_slo', async () => {
+        const origFetch = jest.fn().mockResolvedValue({ ok: true });
+        window.fetch = origFetch;
+
+        // Non-Authentik user should not redirect
+        const pluginNonAuth = new PluginClass();
+        pluginNonAuth.pluginConfig = { enable_slo: true };
+        pluginNonAuth.redirectTo = jest.fn();
+        pluginNonAuth.store = {
+            getState: () => ({
+                entities: {
+                    users: { currentUserId: 'u1', profiles: { u1: { id: 'u1', auth_service: '' } } },
+                },
+            }),
+        };
+        pluginNonAuth.setupLogoutInterceptor();
+        await window.fetch('/api/v4/users/logout', { method: 'POST' });
+        expect(pluginNonAuth.redirectTo).not.toHaveBeenCalled();
+        pluginNonAuth.uninitialize();
+
+        // Authentik user with enable_slo: false should not redirect
+        const pluginNoSLO = new PluginClass();
+        pluginNoSLO.pluginConfig = { enable_slo: false };
+        pluginNoSLO.redirectTo = jest.fn();
+        pluginNoSLO.store = {
+            getState: () => ({
+                entities: {
+                    users: { currentUserId: 'u1', profiles: { u1: { id: 'u1', auth_service: 'authentik' } } },
+                },
+            }),
+        };
+        pluginNoSLO.setupLogoutInterceptor();
+        await window.fetch('/api/v4/users/logout', { method: 'POST' });
+        expect(pluginNoSLO.redirectTo).not.toHaveBeenCalled();
+        pluginNoSLO.uninitialize();
+
+        // Authentik user with enable_slo: true redirects to /oauth2/logout
+        const pluginSLO = new PluginClass();
+        pluginSLO.pluginConfig = { enable_slo: true };
+        pluginSLO.redirectTo = jest.fn();
+        pluginSLO.store = {
+            getState: () => ({
+                entities: {
+                    users: { currentUserId: 'u1', profiles: { u1: { id: 'u1', auth_service: 'authentik' } } },
+                },
+            }),
+        };
+        pluginSLO.setupLogoutInterceptor();
+        await window.fetch('/api/v4/users/logout', { method: 'POST' });
+        expect(pluginSLO.redirectTo).toHaveBeenCalledWith('/plugins/io.christopherturner.mattermost-authentik/oauth2/logout');
+        pluginSLO.uninitialize();
+    });
 });

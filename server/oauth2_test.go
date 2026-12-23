@@ -134,6 +134,16 @@ func TestUserWillLogIn(t *testing.T) {
 		assert.NotEmpty(t, msg)
 		assert.Contains(t, msg, "Password login is disabled")
 	})
+
+	t.Run("allows password login when EnforceSSO is true but plugin Enable is false", func(t *testing.T) {
+		p := &Plugin{
+			configuration: &Configuration{
+				Enable:     false,
+				EnforceSSO: true,
+			},
+		}
+		assert.Empty(t, p.UserWillLogIn(nil, &model.User{AuthService: ""}))
+	})
 }
 
 func signTestIDToken(t *testing.T, priv *rsa.PrivateKey, claims map[string]interface{}) string {
@@ -241,6 +251,26 @@ func TestHandleOAuth2Connect(t *testing.T) {
 		p.router.ServeHTTP(w, req)
 
 		assert.Equal(t, http.StatusBadRequest, w.Code)
+	})
+
+	t.Run("returns 500 when SiteURL is empty", func(t *testing.T) {
+		p := &Plugin{}
+		api := &plugintest.API{}
+		emptySite := ""
+		api.On("GetConfig").Return(&model.Config{
+			ServiceSettings: model.ServiceSettings{SiteURL: &emptySite},
+		}).Maybe()
+		api.On("LogError", mock.Anything).Maybe()
+		p.SetAPI(api)
+		p.setupRouter()
+		p.setConfiguration(&Configuration{Enable: true})
+
+		req := httptest.NewRequest(http.MethodGet, "/oauth2/connect", nil)
+		req.RemoteAddr = "198.51.100.7:1234"
+		w := httptest.NewRecorder()
+		p.router.ServeHTTP(w, req)
+
+		assert.Equal(t, http.StatusInternalServerError, w.Code)
 	})
 
 	t.Run("enforces rate limit on connect", func(t *testing.T) {
@@ -444,6 +474,155 @@ func TestHandleOAuth2Callback(t *testing.T) {
 		assert.True(t, hasUserCookie)
 		assert.True(t, hasCSRFCookie)
 	})
+
+	t.Run("rejects replayed, expired, and CSRF-mismatched state without creating session", func(t *testing.T) {
+		stateToken := "state-guard-1"
+
+		t.Run("replayed state", func(t *testing.T) {
+			p, api := setupTestPluginWithAPI()
+			p.encryptionKey = "test-hmac-key"
+			p.setConfiguration(&Configuration{Enable: true})
+			api.On("LogWarn", mock.Anything, mock.Anything, mock.Anything).Maybe()
+
+			stateBytes, _ := json.Marshal(OAuthState{Token: stateToken, CreateAt: model.GetMillis()})
+			api.On("KVGet", KVOAuthStatePrefix+stateToken).Return(stateBytes, nil)
+			api.On("KVCompareAndDelete", KVOAuthStatePrefix+stateToken, stateBytes).Return(false, nil)
+
+			signedState, err := p.signState(stateToken)
+			require.NoError(t, err)
+			req := httptest.NewRequest(http.MethodGet, "/oauth2/callback?code=c&state="+url.QueryEscape(signedState), nil)
+			req.AddCookie(&http.Cookie{Name: stateCookieName, Value: stateToken})
+			w := httptest.NewRecorder()
+			p.router.ServeHTTP(w, req)
+
+			assert.Equal(t, http.StatusUnauthorized, w.Code)
+			api.AssertNotCalled(t, "CreateSession", mock.Anything)
+		})
+
+		t.Run("expired state", func(t *testing.T) {
+			p, api := setupTestPluginWithAPI()
+			p.encryptionKey = "test-hmac-key"
+			p.setConfiguration(&Configuration{Enable: true})
+
+			expiredBytes, _ := json.Marshal(OAuthState{
+				Token:    stateToken,
+				CreateAt: time.Now().Add(-(stateExpiry + time.Minute)).UnixMilli(),
+			})
+			api.On("KVGet", KVOAuthStatePrefix+stateToken).Return(expiredBytes, nil)
+			api.On("KVCompareAndDelete", KVOAuthStatePrefix+stateToken, expiredBytes).Return(true, nil)
+
+			signedState, err := p.signState(stateToken)
+			require.NoError(t, err)
+			req := httptest.NewRequest(http.MethodGet, "/oauth2/callback?code=c&state="+url.QueryEscape(signedState), nil)
+			req.AddCookie(&http.Cookie{Name: stateCookieName, Value: stateToken})
+			w := httptest.NewRecorder()
+			p.router.ServeHTTP(w, req)
+
+			assert.Equal(t, http.StatusUnauthorized, w.Code)
+			api.AssertNotCalled(t, "CreateSession", mock.Anything)
+		})
+
+		t.Run("mismatched state cookie", func(t *testing.T) {
+			p, api := setupTestPluginWithAPI()
+			p.encryptionKey = "test-hmac-key"
+			p.setConfiguration(&Configuration{Enable: true})
+			api.On("LogWarn", mock.Anything).Maybe()
+
+			stateBytes, _ := json.Marshal(OAuthState{Token: stateToken, CreateAt: model.GetMillis()})
+			api.On("KVGet", KVOAuthStatePrefix+stateToken).Return(stateBytes, nil)
+			api.On("KVCompareAndDelete", KVOAuthStatePrefix+stateToken, stateBytes).Return(true, nil)
+
+			signedState, err := p.signState(stateToken)
+			require.NoError(t, err)
+			req := httptest.NewRequest(http.MethodGet, "/oauth2/callback?code=c&state="+url.QueryEscape(signedState), nil)
+			req.AddCookie(&http.Cookie{Name: stateCookieName, Value: "different-cookie"})
+			w := httptest.NewRecorder()
+			p.router.ServeHTTP(w, req)
+
+			assert.Equal(t, http.StatusUnauthorized, w.Code)
+			api.AssertNotCalled(t, "CreateSession", mock.Anything)
+		})
+	})
+
+	t.Run("rejects ID token nonce mismatch and deactivated user", func(t *testing.T) {
+		priv, err := rsa.GenerateKey(rand.Reader, 2048)
+		require.NoError(t, err)
+
+		var srv *httptest.Server
+		var noncePtr *string
+		srv, noncePtr = setupMockOIDCServer(t, priv, func(nonce string) map[string]interface{} {
+			return map[string]interface{}{
+				"iss":            srv.URL + "/application/o/mattermost",
+				"sub":            "sub-guard",
+				"aud":            "cid",
+				"exp":            time.Now().Add(time.Hour).Unix(),
+				"iat":            time.Now().Unix(),
+				"nonce":          nonce,
+				"email":          "guard@example.com",
+				"email_verified": true,
+			}
+		})
+		defer srv.Close()
+
+		newGuardPlugin := func(expectedNonce string) (*Plugin, *plugintest.API, string) {
+			p, api := setupTestPluginWithAPI()
+			p.encryptionKey = "test-hmac-key"
+			api.On("LogError", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).Maybe()
+			api.On("LogWarn", mock.Anything, mock.Anything, mock.Anything).Maybe()
+			cfg := &Configuration{
+				Enable:               true,
+				AuthentikURL:         srv.URL,
+				ApplicationSlug:      "mattermost",
+				ClientID:             "cid",
+				ClientSecret:         "csec",
+				Scope:                "openid profile email groups",
+				RequireEmailVerified: true,
+			}
+			p.setConfiguration(cfg)
+			require.NoError(t, p.initOIDCProvider(cfg))
+
+			st := "state-guard-2"
+			sb, _ := json.Marshal(OAuthState{Token: st, CreateAt: model.GetMillis(), Nonce: expectedNonce})
+			api.On("KVGet", KVOAuthStatePrefix+st).Return(sb, nil)
+			api.On("KVCompareAndDelete", KVOAuthStatePrefix+st, sb).Return(true, nil)
+			signed, signErr := p.signState(st)
+			require.NoError(t, signErr)
+			return p, api, signed
+		}
+
+		t.Run("nonce mismatch", func(t *testing.T) {
+			*noncePtr = "wrong-nonce"
+			p, api, signed := newGuardPlugin("expected-nonce")
+			req := httptest.NewRequest(http.MethodGet, "/oauth2/callback?code=c&state="+url.QueryEscape(signed), nil)
+			req.AddCookie(&http.Cookie{Name: stateCookieName, Value: "state-guard-2"})
+			w := httptest.NewRecorder()
+			p.router.ServeHTTP(w, req)
+
+			assert.Equal(t, http.StatusUnauthorized, w.Code)
+			assert.Contains(t, w.Body.String(), "nonce mismatch")
+			api.AssertNotCalled(t, "CreateSession", mock.Anything)
+		})
+
+		t.Run("deactivated user", func(t *testing.T) {
+			*noncePtr = "ok-nonce"
+			p, api, signed := newGuardPlugin("ok-nonce")
+			api.On("KVGet", KVUserPrefix+"sub-guard").Return([]byte("mm-deactivated"), nil)
+			api.On("GetUser", "mm-deactivated").Return(&model.User{
+				Id:            "mm-deactivated",
+				Email:         "guard@example.com",
+				EmailVerified: true,
+				DeleteAt:      1234567890,
+			}, nil)
+			req := httptest.NewRequest(http.MethodGet, "/oauth2/callback?code=c&state="+url.QueryEscape(signed), nil)
+			req.AddCookie(&http.Cookie{Name: stateCookieName, Value: "state-guard-2"})
+			w := httptest.NewRecorder()
+			p.router.ServeHTTP(w, req)
+
+			assert.Equal(t, http.StatusUnauthorized, w.Code)
+			assert.Contains(t, w.Body.String(), "deactivated")
+			api.AssertNotCalled(t, "CreateSession", mock.Anything)
+		})
+	})
 }
 
 func TestGetOrCreateUser_EmailVerifiedDefault(t *testing.T) {
@@ -467,6 +646,43 @@ func TestGetOrCreateUser_EmailVerifiedDefault(t *testing.T) {
 	})
 	require.NoError(t, err)
 	assert.False(t, user.EmailVerified)
+}
+
+func TestGetOrCreateUser_CreateDisabledAndUsernameCollision(t *testing.T) {
+	t.Run("returns error when AutoCreateAccounts is false", func(t *testing.T) {
+		p, api := setupTestPluginWithAPI()
+		api.On("KVGet", KVUserPrefix+"sub-nocreate").Return(nil, nil)
+		api.On("GetUserByEmail", "new@example.com").Return(nil, model.NewAppError("GetUserByEmail", "not_found", nil, "", http.StatusNotFound))
+
+		_, err := p.getOrCreateUser(&AuthentikUserInfo{
+			Subject: "sub-nocreate",
+			Email:   "new@example.com",
+		}, &Configuration{AutoCreateAccounts: false})
+		assert.Error(t, err)
+		assert.Contains(t, err.Error(), "auto-creation is disabled")
+	})
+
+	t.Run("retries with random suffix on username collision", func(t *testing.T) {
+		p, api := setupTestPluginWithAPI()
+		api.On("LogInfo", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).Maybe()
+		api.On("KVGet", KVUserPrefix+"sub-collide").Return(nil, nil)
+		api.On("GetUserByEmail", "dup@example.com").Return(nil, model.NewAppError("GetUserByEmail", "not_found", nil, "", http.StatusNotFound))
+		api.On("CreateUser", mock.MatchedBy(func(u *model.User) bool {
+			return u.Username == "alice"
+		})).Return(nil, model.NewAppError("CreateUser", "app.user.save.username_exists.app_error", nil, "username exists", http.StatusBadRequest))
+		api.On("CreateUser", mock.MatchedBy(func(u *model.User) bool {
+			return strings.HasPrefix(u.Username, "alice_") && len(u.Username) > len("alice_")
+		})).Return(&model.User{Id: "mm-alice-2", Username: "alice_abc123", Email: "dup@example.com"}, nil)
+		api.On("KVSet", KVUserPrefix+"sub-collide", []byte("mm-alice-2")).Return(nil)
+
+		user, err := p.getOrCreateUser(&AuthentikUserInfo{
+			Subject:  "sub-collide",
+			Email:    "dup@example.com",
+			Username: "alice",
+		}, &Configuration{AutoCreateAccounts: true})
+		require.NoError(t, err)
+		assert.Equal(t, "mm-alice-2", user.Id)
+	})
 }
 
 func TestAutoLinkByEmail(t *testing.T) {
