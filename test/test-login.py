@@ -11,9 +11,7 @@ import urllib.parse
 import urllib.error
 import http.cookiejar
 
-class LocalhostCookiePolicy(http.cookiejar.DefaultCookiePolicy):
-    def return_ok_secure(self, cookie, request):
-        return True
+from e2e_common import LocalhostCookiePolicy, NoRedirect, verify_webapp_bundle_and_config
 
 def run_test(user_type="admin"):
     print("\n=======================================================")
@@ -167,10 +165,6 @@ def run_test(user_type="admin"):
 
 def test_slo_logout(opener):
     print("\n>>> Phase 5: Test OIDC Logout Endpoint & Session Revocation")
-    class NoRedirect(urllib.request.HTTPRedirectHandler):
-        def redirect_request(self, req, fp, code, msg, headers, newurl):
-            return None
-
     logout_opener = urllib.request.build_opener(NoRedirect())
     cookie_header = next((v for k, v in opener.addheaders if k == "Cookie"), "")
     logout_req = urllib.request.Request(
@@ -184,10 +178,10 @@ def test_slo_logout(opener):
     except urllib.error.HTTPError as e:
         location = e.headers.get("Location") or ""
 
-    if "/login?no_sso=1" not in location:
-        print(f"   [FAILED] Expected redirect to /login?no_sso=1, got: {location}")
+    if "/end-session/" not in location or "post_logout_redirect_uri=" not in location:
+        print(f"   [FAILED] Expected redirect to end_session_endpoint with post_logout_redirect_uri, got: {location}")
         sys.exit(1)
-    print(f"   [PASS] /oauth2/logout redirected to: {location}")
+    print(f"   [PASS] /oauth2/logout redirected to end_session_endpoint: {location}")
 
     try:
         opener.open(urllib.request.Request("http://localhost:8065/api/v4/users/me"))
@@ -210,9 +204,11 @@ if __name__ == "__main__":
     elif user_arg == "demoted":
         run_test("demoted")
     else:
-        # Full lifecycle: promote -> demote -> re-promote -> standard user -> SLO logout
+        # Full lifecycle: promote -> bundle/config -> demote -> re-promote -> standard user -> SLO logout
         print("\n>>> Phase 1: Test Admin Promotion & Endpoint Privileges")
-        run_test("admin")
+        admin_opener, _ = run_test("admin")
+        print("\n>>> Verify Public Plugin Config & Webapp Bundle")
+        verify_webapp_bundle_and_config(admin_opener)
         print("\n>>> Phase 2: Test Admin Revocation & Privilege Stripping")
         run_test("demoted")
         print("\n>>> Phase 3: Test Admin Re-Promotion")

@@ -23,6 +23,12 @@ var (
 	keyID         = "mock-authentik-key-1"
 	authCodesLock sync.Mutex
 	authCodes     = make(map[string]*AuthSession)
+	accessTokens  = make(map[string]MockUser)
+)
+
+const (
+	mockClientID     = "mattermost-client-id"
+	mockClientSecret = "mattermost-client-secret"
 )
 
 type AuthSession struct {
@@ -67,6 +73,9 @@ func main() {
 	// UserInfo endpoint
 	mux.HandleFunc("/application/o/userinfo/", handleUserInfo)
 
+	// RP-Initiated End Session endpoint
+	mux.HandleFunc("/application/o/mattermost/end-session/", handleEndSession)
+
 	// Health check
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
@@ -90,6 +99,7 @@ func handleDiscovery(w http.ResponseWriter, r *http.Request) {
 		"authorization_endpoint":                baseURL + "/application/o/authorize/",
 		"token_endpoint":                        baseURL + "/application/o/token/",
 		"userinfo_endpoint":                     baseURL + "/application/o/userinfo/",
+		"end_session_endpoint":                  issuer + "/end-session/",
 		"jwks_uri":                              issuer + "/jwks/",
 		"response_types_supported":              []string{"code"},
 		"subject_types_supported":               []string{"public"},
@@ -284,6 +294,25 @@ func handleToken(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	clientID, clientSecret, hasBasic := r.BasicAuth()
+	if !hasBasic {
+		clientID = r.FormValue("client_id")
+		clientSecret = r.FormValue("client_secret")
+	}
+	if clientID != mockClientID || clientSecret != mockClientSecret {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusUnauthorized)
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": "invalid_client"})
+		return
+	}
+
+	if r.FormValue("grant_type") == "client_credentials" {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadRequest)
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": "unsupported_grant_type"})
+		return
+	}
+
 	code := r.FormValue("code")
 	codeVerifier := r.FormValue("code_verifier")
 
@@ -346,8 +375,13 @@ func handleToken(w http.ResponseWriter, r *http.Request) {
 	signatureB64 := base64.RawURLEncoding.EncodeToString(signature)
 	idToken := signingInput + "." + signatureB64
 
+	accessToken := fmt.Sprintf("mock-access-token-%d", time.Now().UnixNano())
+	authCodesLock.Lock()
+	accessTokens[accessToken] = session.User
+	authCodesLock.Unlock()
+
 	resp := map[string]interface{}{
-		"access_token": "mock-access-token-xyz",
+		"access_token": accessToken,
 		"token_type":   "Bearer",
 		"expires_in":   3600,
 		"id_token":     idToken,
@@ -358,15 +392,45 @@ func handleToken(w http.ResponseWriter, r *http.Request) {
 }
 
 func handleUserInfo(w http.ResponseWriter, r *http.Request) {
-	// Simple userinfo response
+	authHeader := r.Header.Get("Authorization")
+	if !strings.HasPrefix(authHeader, "Bearer ") {
+		http.Error(w, "Missing bearer token", http.StatusUnauthorized)
+		return
+	}
+	token := strings.TrimSpace(strings.TrimPrefix(authHeader, "Bearer "))
+
+	authCodesLock.Lock()
+	user, exists := accessTokens[token]
+	authCodesLock.Unlock()
+	if !exists {
+		http.Error(w, "Invalid bearer token", http.StatusUnauthorized)
+		return
+	}
+
 	resp := map[string]interface{}{
-		"sub":            "authentik-sub-admin-1001",
-		"email":          "admin@example.com",
-		"email_verified": true,
-		"name":           "Jane Administrator",
-		"groups":         []string{"authentik Admins", "engineering"},
+		"sub":                user.Subject,
+		"email":              user.Email,
+		"email_verified":     true,
+		"preferred_username": user.Username,
+		"name":               user.FirstName + " " + user.LastName,
+		"given_name":         user.FirstName,
+		"family_name":        user.LastName,
+		"groups":             user.Groups,
 	}
 
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(resp)
+}
+
+func handleEndSession(w http.ResponseWriter, r *http.Request) {
+	postLogout := r.URL.Query().Get("post_logout_redirect_uri")
+	if u, err := url.Parse(postLogout); err == nil && (u.Scheme == "http" || u.Scheme == "https") {
+		host := u.Hostname()
+		if host == "localhost" || host == "127.0.0.1" || host == "mattermost" {
+			http.Redirect(w, r, postLogout, http.StatusFound)
+			return
+		}
+	}
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write([]byte("Logged out"))
 }

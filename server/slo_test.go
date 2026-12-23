@@ -195,3 +195,58 @@ func TestHandleBackChannelLogout(t *testing.T) {
 		apiMock.AssertCalled(t, "RevokeSession", "mm-sess-2")
 	})
 }
+
+func TestTrackUserSessionEvictionAndRevokeRetry(t *testing.T) {
+	t.Run("evicts oldest session when exceeding maxTrackedSessions", func(t *testing.T) {
+		p, api := setupTestPluginWithAPI()
+		now := model.GetMillis()
+		existing := make([]trackedSession, 0, maxTrackedSessions)
+		for i := 0; i < maxTrackedSessions; i++ {
+			existing = append(existing, trackedSession{
+				SessionID: "sess-" + string(rune('a'+i)),
+				ExpiresAt: now + 60000,
+			})
+		}
+		data, err := json.Marshal(existing)
+		require.NoError(t, err)
+
+		api.On("KVGet", KVUserSessionsPrefix+"u-evict").Return(data, nil)
+		api.On("RevokeSession", "sess-a").Return(nil)
+		api.On("KVSetWithExpiry", KVUserSessionsPrefix+"u-evict", mock.MatchedBy(func(b []byte) bool {
+			var got []trackedSession
+			if err := json.Unmarshal(b, &got); err != nil {
+				return false
+			}
+			return len(got) == maxTrackedSessions && got[0].SessionID == "sess-b" && got[len(got)-1].SessionID == "sess-new"
+		}), mock.AnythingOfType("int64")).Return(nil)
+
+		p.trackUserSession("u-evict", "sess-new", "", now+120000)
+		api.AssertCalled(t, "RevokeSession", "sess-a")
+	})
+
+	t.Run("retains active session in KV when RevokeSession fails", func(t *testing.T) {
+		p, api := setupTestPluginWithAPI()
+		api.On("LogWarn", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).Maybe()
+		now := model.GetMillis()
+		sessionsData, err := json.Marshal([]trackedSession{
+			{SessionID: "sess-stuck", ExpiresAt: now + 60000},
+		})
+		require.NoError(t, err)
+
+		api.On("KVGet", KVUserSessionsPrefix+"u-retry").Return(sessionsData, nil)
+		api.On("RevokeSession", "sess-stuck").Return(model.NewAppError("RevokeSession", "store_err", nil, "db down", http.StatusInternalServerError))
+		api.On("GetSession", "sess-stuck").Return(&model.Session{Id: "sess-stuck"}, nil)
+		api.On("KVSetWithExpiry", KVUserSessionsPrefix+"u-retry", mock.MatchedBy(func(b []byte) bool {
+			var got []trackedSession
+			if err := json.Unmarshal(b, &got); err != nil {
+				return false
+			}
+			return len(got) == 1 && got[0].SessionID == "sess-stuck"
+		}), mock.AnythingOfType("int64")).Return(nil)
+
+		revoked, revokeErr := p.revokeUserSessions("u-retry")
+		assert.Equal(t, 0, revoked)
+		assert.Error(t, revokeErr)
+		api.AssertNotCalled(t, "KVDelete", KVUserSessionsPrefix+"u-retry")
+	})
+}
