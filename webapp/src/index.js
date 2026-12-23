@@ -666,16 +666,17 @@ class PluginClass {
                 isAuthentikUser = Boolean(user && user.auth_service === 'authentik');
             }
 
-            const response = await originalFetch(input, init);
-
-            if (isLogoutCall && isAuthentikUser && response && response.ok) {
+            if (isLogoutCall && isAuthentikUser) {
                 const cfg = await this.fetchPluginConfig();
                 if (cfg && cfg.enable_slo) {
+                    // Redirect while the session is still valid so Mattermost passes
+                    // Mattermost-User-Id to /oauth2/logout and all tracked devices are revoked.
                     this.redirectTo(`/plugins/${PLUGIN_ID}/oauth2/logout`);
+                    return new Response(null, { status: 204 });
                 }
             }
 
-            return response;
+            return originalFetch(input, init);
         };
     }
 

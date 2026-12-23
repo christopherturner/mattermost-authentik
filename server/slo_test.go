@@ -32,6 +32,7 @@ func TestHandleOAuth2Logout(t *testing.T) {
 		})
 		api.On("KVGet", KVUserSessionsPrefix+"user-1").Return(sessionsData, nil)
 		api.On("RevokeSession", "sess-1").Return(nil)
+		api.On("KVGet", KVSIDPrefix+"sid-1").Return([]byte(`["sess-1"]`), nil)
 		api.On("KVDelete", KVSIDPrefix+"sid-1").Return(nil)
 		api.On("KVDelete", KVUserSessionsPrefix+"user-1").Return(nil)
 
@@ -248,5 +249,27 @@ func TestTrackUserSessionEvictionAndRevokeRetry(t *testing.T) {
 		assert.Equal(t, 0, revoked)
 		assert.Error(t, revokeErr)
 		api.AssertNotCalled(t, "KVDelete", KVUserSessionsPrefix+"u-retry")
+	})
+
+	t.Run("preserves other sessions sharing the same OIDC sid when revoking one user", func(t *testing.T) {
+		p, api := setupTestPluginWithAPI()
+		now := model.GetMillis()
+		sessionsData, err := json.Marshal([]trackedSession{
+			{SessionID: "sess-user-a", SID: "shared-sid", ExpiresAt: now + 60000},
+		})
+		require.NoError(t, err)
+
+		api.On("KVGet", KVUserSessionsPrefix+"user-a").Return(sessionsData, nil)
+		api.On("RevokeSession", "sess-user-a").Return(nil)
+		api.On("KVGet", KVSIDPrefix+"shared-sid").Return([]byte(`["sess-user-a","sess-user-b"]`), nil)
+		expectedTTL := int64(720 * 3600)
+		api.On("KVSetWithExpiry", KVSIDPrefix+"shared-sid", []byte(`["sess-user-b"]`), expectedTTL).Return(nil)
+		api.On("KVDelete", KVUserSessionsPrefix+"user-a").Return(nil)
+
+		revoked, revokeErr := p.revokeUserSessions("user-a")
+		assert.Equal(t, 1, revoked)
+		assert.NoError(t, revokeErr)
+		api.AssertNotCalled(t, "KVDelete", KVSIDPrefix+"shared-sid")
+		api.AssertCalled(t, "KVSetWithExpiry", KVSIDPrefix+"shared-sid", []byte(`["sess-user-b"]`), expectedTTL)
 	})
 }

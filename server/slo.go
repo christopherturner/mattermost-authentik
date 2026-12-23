@@ -136,7 +136,7 @@ func (p *Plugin) revokeUserSessions(userID string) (int, error) {
 		}
 		revoked++
 		if s.SID != "" {
-			_ = p.API.KVDelete(KVSIDPrefix + s.SID)
+			p.removeSessionFromSID(s.SID, s.SessionID)
 		}
 	}
 
@@ -155,6 +155,41 @@ func (p *Plugin) revokeUserSessions(userID string) (int, error) {
 
 	_ = p.API.KVDelete(kvKey)
 	return revoked, nil
+}
+
+func (p *Plugin) removeSessionFromSID(sid, sessionID string) {
+	if p.API == nil || sid == "" || sessionID == "" {
+		return
+	}
+	sidKey := KVSIDPrefix + sid
+	data, appErr := p.API.KVGet(sidKey)
+	if appErr != nil || len(data) == 0 {
+		return
+	}
+	var sessionIDs []string
+	if err := json.Unmarshal(data, &sessionIDs); err != nil {
+		if string(data) == sessionID {
+			_ = p.API.KVDelete(sidKey)
+		}
+		return
+	}
+	remaining := make([]string, 0, len(sessionIDs))
+	for _, id := range sessionIDs {
+		if id != "" && id != sessionID {
+			remaining = append(remaining, id)
+		}
+	}
+	if len(remaining) == 0 {
+		_ = p.API.KVDelete(sidKey)
+		return
+	}
+	if encoded, err := json.Marshal(remaining); err == nil {
+		ttl := int64(720 * 3600) // default 30 days matching Mattermost SessionLengthWebInHours
+		if cfg := p.API.GetConfig(); cfg != nil && cfg.ServiceSettings.SessionLengthWebInHours != nil && *cfg.ServiceSettings.SessionLengthWebInHours > 0 {
+			ttl = int64(*cfg.ServiceSettings.SessionLengthWebInHours) * 3600
+		}
+		_ = p.API.KVSetWithExpiry(sidKey, encoded, ttl)
+	}
 }
 
 func (p *Plugin) revokeSessionBySID(sid string) (bool, error) {
