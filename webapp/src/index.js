@@ -472,8 +472,22 @@ class PluginClass {
                 const badgeId = 'authentik-email-badge';
                 const existingBadge = document.getElementById(badgeId);
                 if (!existingBadge || !emailDesc.textContent.trim()) {
-                    const emailText = this.escapeHtml(currentUser.email || 'No email configured');
-                    emailDesc.innerHTML = `<span>${emailText}</span> <span id="${badgeId}" style="margin-left: 8px; background: ${color}; color: white; padding: 2px 7px; border-radius: 4px; font-size: 11px; font-weight: 600; vertical-align: middle;">Managed by Authentik</span>`;
+                    const emailSpan = document.createElement('span');
+                    emailSpan.textContent = currentUser.email || 'No email configured';
+
+                    const badgeSpan = document.createElement('span');
+                    badgeSpan.id = badgeId;
+                    badgeSpan.style.marginLeft = '8px';
+                    badgeSpan.style.background = color;
+                    badgeSpan.style.color = 'white';
+                    badgeSpan.style.padding = '2px 7px';
+                    badgeSpan.style.borderRadius = '4px';
+                    badgeSpan.style.fontSize = '11px';
+                    badgeSpan.style.fontWeight = '600';
+                    badgeSpan.style.verticalAlign = 'middle';
+                    badgeSpan.textContent = 'Managed by Authentik';
+
+                    emailDesc.replaceChildren(emailSpan, document.createTextNode(' '), badgeSpan);
                 } else if (existingBadge) {
                     existingBadge.style.backgroundColor = color;
                 }
