@@ -22,7 +22,7 @@ services:
       retries: 10
 
   authentik-server:
-    image: ghcr.io/goauthentik/server:2026.8.7
+    image: ghcr.io/goauthentik/server:2026.11.1
     restart: unless-stopped
     command: server
     environment:
@@ -30,6 +30,7 @@ services:
       AUTHENTIK_BOOTSTRAP_TOKEN: "ak-bootstrap-token-1234567890"
       AUTHENTIK_BOOTSTRAP_PASSWORD: "AkAdminPassword123!"
       AUTHENTIK_BOOTSTRAP_EMAIL: "akadmin@example.com"
+      AUTHENTIK_WEB__BASE_URL: "http://localhost:9000"
       AUTHENTIK_REDIS__HOST: "redis"
       AUTHENTIK_POSTGRESQL__HOST: "postgres"
       AUTHENTIK_POSTGRESQL__NAME: "authentik"
@@ -45,12 +46,13 @@ services:
       - redis
 
   authentik-worker:
-    image: ghcr.io/goauthentik/server:2026.8.7
+    image: ghcr.io/goauthentik/server:2026.11.1
     restart: unless-stopped
     command: worker
     environment:
       AUTHENTIK_SECRET_KEY: "authentik-test-secret-key-1234567890"
       AUTHENTIK_BOOTSTRAP_TOKEN: "ak-bootstrap-token-1234567890"
+      AUTHENTIK_WEB__BASE_URL: "http://localhost:9000"
       AUTHENTIK_REDIS__HOST: "redis"
       AUTHENTIK_POSTGRESQL__HOST: "postgres"
       AUTHENTIK_POSTGRESQL__NAME: "authentik"
@@ -64,7 +66,7 @@ services:
       - redis
 
   mattermost:
-    image: mattermost/mattermost-team-edition:${MM_VERSION:-12.1.0}
+    image: mattermost/mattermost-team-edition:${MM_VERSION:-12.2.1}
     restart: unless-stopped
     ports:
       - "8065:8065"
