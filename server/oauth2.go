@@ -39,6 +39,13 @@ type OAuthState struct {
 
 var allowedMobileSchemes = []string{"mmauth://callback", "mmauthbeta://callback"}
 
+func sanitizeReturnTo(raw string) string {
+	if raw == "" || !strings.HasPrefix(raw, "/") || strings.HasPrefix(raw, "//") || strings.ContainsRune(raw, '\\') {
+		return "/"
+	}
+	return raw
+}
+
 func isAllowedMobileScheme(redirect string) bool {
 	for _, s := range allowedMobileSchemes {
 		if redirect == s || strings.HasPrefix(redirect, s+"?") {
@@ -121,10 +128,7 @@ func (p *Plugin) handleOAuth2Connect(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	returnTo := r.URL.Query().Get("return_to")
-	if returnTo == "" || !strings.HasPrefix(returnTo, "/") || strings.HasPrefix(returnTo, "//") || strings.ContainsRune(returnTo, '\\') {
-		returnTo = "/"
-	}
+	returnTo := sanitizeReturnTo(r.URL.Query().Get("return_to"))
 
 	nonce, err := generateRandomKey(16)
 	if err != nil {
@@ -282,7 +286,7 @@ func (p *Plugin) handleOAuth2Callback(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if idToken.Nonce != state.Nonce {
-		p.API.LogError("Nonce mismatch in ID token", "expected", state.Nonce, "actual", idToken.Nonce)
+		p.API.LogError("Nonce mismatch in ID token")
 		p.renderError(w, "Security check failed: nonce mismatch.")
 		return
 	}
@@ -379,10 +383,7 @@ func (p *Plugin) handleOAuth2Callback(w http.ResponseWriter, r *http.Request) {
 	siteURL := p.getSiteURL()
 	p.setSessionCookie(w, session, siteURL)
 
-	returnTo := state.ReturnTo
-	if returnTo == "" || !strings.HasPrefix(returnTo, "/") || strings.HasPrefix(returnTo, "//") || strings.ContainsRune(returnTo, '\\') {
-		returnTo = "/"
-	}
+	returnTo := sanitizeReturnTo(state.ReturnTo)
 
 	if state.Popup {
 		p.renderPopupAuthComplete(w, siteURL, returnTo)

@@ -2,13 +2,6 @@ import React, { useState } from 'react';
 
 const MANDATORY_SCOPES = ['openid', 'profile', 'email', 'groups'];
 
-const RECOMMENDED_SCOPES = [
-    { name: 'openid', required: true, desc: 'OpenID Connect identity (Required)' },
-    { name: 'profile', required: true, desc: 'User profile, names, and Authentik groups (Required)' },
-    { name: 'email', required: true, desc: 'Email address and verification status (Required)' },
-    { name: 'groups', required: true, desc: 'Authentik group memberships for admin sync (Required)' },
-];
-
 export default function ScopeSelector(props) {
     const { id, value, onChange, disabled, setSaveNeeded } = props;
     const [customInput, setCustomInput] = useState('');
@@ -39,13 +32,16 @@ export default function ScopeSelector(props) {
     };
 
     const handleAddScope = (scopeToAdd) => {
-        const clean = (scopeToAdd || customInput).trim().toLowerCase();
-        if (disabled || !clean || currentScopes.includes(clean)) {
+        if (disabled) {
             setCustomInput('');
             return;
         }
-        const updated = [...currentScopes, clean];
-        updateScopes(updated);
+        const raw = (scopeToAdd || customInput).trim().toLowerCase();
+        const additions = raw.split(/\s+/).filter((s) => s && !currentScopes.includes(s));
+        const uniqueAdditions = additions.filter((s, idx) => additions.indexOf(s) === idx);
+        if (uniqueAdditions.length > 0) {
+            updateScopes([...currentScopes, ...uniqueAdditions]);
+        }
         setCustomInput('');
     };
 
@@ -55,10 +51,6 @@ export default function ScopeSelector(props) {
             handleAddScope(customInput);
         }
     };
-
-    const availableSuggestions = RECOMMENDED_SCOPES.filter(
-        (s) => !currentScopes.includes(s.name)
-    );
 
     return (
         <div className="form-group" style={{ marginBottom: '24px' }}>
@@ -165,35 +157,6 @@ export default function ScopeSelector(props) {
                         )}
                     </div>
                 </div>
-
-                {/* Quick Add Suggestions */}
-                {availableSuggestions.length > 0 && (
-                    <div style={{ marginTop: '6px', fontSize: '11px', display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '5px' }}>
-                        <span style={{ color: 'var(--center-channel-color-56, #888)' }}>
-                            Quick add:
-                        </span>
-                        {availableSuggestions.map((rec) => (
-                            <button
-                                key={rec.name}
-                                type="button"
-                                onClick={() => handleAddScope(rec.name)}
-                                disabled={disabled}
-                                title={rec.desc}
-                                style={{
-                                    background: 'none',
-                                    border: 'none',
-                                    padding: '0 4px',
-                                    fontSize: '11px',
-                                    cursor: 'pointer',
-                                    color: '#2389D7',
-                                    textDecoration: 'underline',
-                                }}
-                            >
-                                + {rec.name}
-                            </button>
-                        ))}
-                    </div>
-                )}
 
                 {/* Standard Help Text */}
                 <div className="help-text" style={{ marginTop: '6px', fontSize: '12px', color: 'var(--center-channel-color-64, #777)' }}>

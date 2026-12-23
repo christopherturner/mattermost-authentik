@@ -32,4 +32,15 @@ describe('ScopeSelector', () => {
         expect(onChange).toHaveBeenCalledWith('Scope', 'openid profile email groups');
         expect(setSaveNeeded).toHaveBeenCalled();
     });
+
+    test('splits space-separated input into separate unique scopes', () => {
+        const onChange = jest.fn();
+        render(<ScopeSelector id="Scope" value="openid profile email groups" onChange={onChange} />);
+
+        const input = screen.getByPlaceholderText('+ add scope');
+        fireEvent.change(input, { target: { value: 'offline_access openid custom_scope offline_access' } });
+        fireEvent.keyDown(input, { key: 'Enter' });
+
+        expect(onChange).toHaveBeenCalledWith('Scope', 'openid profile email groups offline_access custom_scope');
+    });
 });
