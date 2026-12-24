@@ -5,6 +5,27 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.3.2] - 2026-12-23
+
+### Security
+- Reject malformed JSON and unknown fields in `/api/v1/admin/unlock-ldap` and `/api/v1/admin/deactivate-ldap` with HTTP `400` (and a 1 MiB body limit) so typos never silently target all LDAP users (#20).
+- Only trust `X-Forwarded-For` / `X-Real-IP` in the `/oauth2/connect` rate limiter when `RemoteAddr` is a loopback or private address (#20).
+- Replaced remaining `badgeColor` `innerHTML` and `style.cssText` interpolation in `webapp/src/index.js` with DOM APIs and removed the unused `escapeHtml` helper (#20).
+- Capped diagnostic discovery, JWKS, and token endpoint response reads at 1 MiB and normalized `discoveryURL` origin validation with `sameOrigin` (#22).
+- Stopped logging raw expected/actual nonce values on ID token nonce mismatch (#23).
+
+### Fixed
+- Preserved sibling Mattermost sessions sharing the same OIDC `sid` during Single Logout and matched `SessionLengthWebInHours` TTL (default 30 days) across both `removeSessionFromSID` and `revokeSessionBySID` (#22, #23).
+- Redirected to `/oauth2/logout` before calling native `POST /api/v4/users/logout` when `EnableSLO` is active so Mattermost sends `Mattermost-User-Id` and all tracked devices are revoked (#22).
+- Fixed `LDAPAccountManager` reporting `1` account on `0` unlocked/deactivated, surfaced `failed` counts with `warning`/`danger` alerts, and preserved status alerts across reloads (#23).
+- Fixed the multi-stage `Dockerfile` build (`package-lock.json` + `npm ci`, standalone `Makefile` `package` target) and added `set -e` to the server cross-compilation loop (#20, #23).
+- Split space-separated scopes into unique pills and removed dead quick-add UI in `ScopeSelector` (#23).
+- Replaced `innerText` with `textContent` on `/login` and removed injected empty-state/style DOM nodes in `uninitialize()` (#23).
+
+### Changed
+- Deduplicated profile field locking in `webapp/src/index.js`, `sanitizeReturnTo` in `server/oauth2.go`, and session revocation helpers in `server/slo.go` (#23).
+- Hardened Go, Jest, mock Authentik, and real Authentik E2E test suites (#21).
+
 ## [1.3.1] - 2026-12-23
 
 ### Security & Dependency Updates
