@@ -3,6 +3,7 @@ import React from 'react';
 export default function AuthentikIcon({ style }) {
     return (
         <svg
+            aria-hidden="true"
             style={{ width: '20px', height: '20px', marginRight: '10px', verticalAlign: 'middle', flexShrink: 0, ...style }}
             viewBox="0 0 24 24"
             fill="none"
