@@ -38,7 +38,7 @@ webapp:
 ## Run server tests
 test:
 	@echo "==> Running server tests..."
-	@cd server && $(GO) test -v ./...
+	@cd server && $(GO) test -v -race ./...
 	@echo "==> Tests passed."
 
 ## Run static code analysis and vulnerability checks
@@ -52,7 +52,7 @@ lint:
 		cd server && "$$(go env GOPATH)/bin/staticcheck" ./...; \
 	else \
 		echo "    Installing staticcheck..."; \
-		cd server && $(GO) install honnef.co/go/tools/cmd/staticcheck@latest && "$$(go env GOPATH)/bin/staticcheck" ./...; \
+		cd server && $(GO) install honnef.co/go/tools/cmd/staticcheck@v0.8.2 && "$$(go env GOPATH)/bin/staticcheck" ./...; \
 	fi
 	@echo "==> Running govulncheck..."
 	@cd server && \
@@ -62,7 +62,7 @@ lint:
 			govulnbin="$$(go env GOPATH)/bin/govulncheck"; \
 		else \
 			echo "    Installing govulncheck..."; \
-			$(GO) install golang.org/x/vuln/cmd/govulncheck@latest; \
+			$(GO) install golang.org/x/vuln/cmd/govulncheck@v1.11.0; \
 			govulnbin="$$(go env GOPATH)/bin/govulncheck"; \
 		fi; \
 	fi; \

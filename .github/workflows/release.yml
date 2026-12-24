@@ -23,44 +23,73 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ github.event_name == 'workflow_dispatch' && format('refs/tags/{0}', inputs.tag) || '' }}
           fetch-depth: 0
 
       - name: Set up Go
-        uses: actions/setup-go@v7
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version: '1.27.x'
           check-latest: true
           cache-dependency-path: server/go.sum
 
       - name: Set up Node.js
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: webapp/package-lock.json
 
       - name: Determine version
         id: vars
+        env:
+          RAW_TAG: ${{ github.event.inputs.tag || github.ref_name }}
         run: |
-          RAW_TAG="${{ github.event.inputs.tag || github.ref_name }}"
           CLEAN_VERSION="${RAW_TAG#v}"
           echo "tag=${RAW_TAG}" >> "$GITHUB_OUTPUT"
           echo "version=${CLEAN_VERSION}" >> "$GITHUB_OUTPUT"
           echo "Building release for tag: ${RAW_TAG} (semantic version: ${CLEAN_VERSION})"
 
-      - name: Run server unit tests
-        run: make test
+      - name: Run server unit tests (with race detector)
+        run: |
+          cd server
+          go test -v -race ./...
+
+      - name: Run go vet
+        run: |
+          cd server
+          go vet ./...
+
+      - name: Run staticcheck
+        run: |
+          cd server
+          go run honnef.co/go/tools/cmd/staticcheck@v0.8.2 ./...
+
+      - name: Run govulncheck
+        run: |
+          cd server
+          go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
+
+      - name: Run webapp lint and unit tests
+        run: |
+          cd webapp
+          npm ci
+          npm run lint
+          npm test
 
       - name: Build plugin bundle
+        env:
+          VERSION: ${{ steps.vars.outputs.version }}
         run: |
           node -e '
             const fs = require("fs");
             const pkg = JSON.parse(fs.readFileSync("plugin.json"));
-            pkg.version = "${{ steps.vars.outputs.version }}";
+            pkg.version = process.env.VERSION;
             fs.writeFileSync("plugin.json", JSON.stringify(pkg, null, 4) + "\n");
           '
-          make bundle PLUGIN_VERSION="${{ steps.vars.outputs.version }}"
+          make bundle PLUGIN_VERSION="$VERSION"
 
       - name: Generate SHA-256 checksums
         run: |
@@ -71,20 +100,23 @@ jobs:
           ls -la
 
       - name: Attest Build Provenance
-        uses: actions/attest-build-provenance@v4
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4
         with:
           subject-path: 'dist/*.tar.gz'
 
       - name: Extract Release Notes from CHANGELOG.md
         id: notes
+        env:
+          VERSION: ${{ steps.vars.outputs.version }}
         run: |
           node -e '
             const fs = require("fs");
-            const ver = "${{ steps.vars.outputs.version }}";
+            const ver = process.env.VERSION || "";
+            const escapedVer = ver.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
             let notes = "";
             if (fs.existsSync("CHANGELOG.md")) {
                 const content = fs.readFileSync("CHANGELOG.md", "utf8");
-                const regex = new RegExp(`## \\[${ver}\\][^\n]*\n([\\s\\S]*?)(?=\n## \\[|$)`);
+                const regex = new RegExp(`## \\[${escapedVer}\\][^\n]*\n([\\s\\S]*?)(?=\n## \\[|$)`);
                 const match = content.match(regex);
                 if (match) {
                     notes = match[1].trim();
@@ -101,8 +133,8 @@ jobs:
       - name: Create GitHub Release
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.vars.outputs.tag }}
         run: |
-          TAG="${{ steps.vars.outputs.tag }}"
           NOTES_FLAG=""
           if [ -s RELEASE_NOTES.md ]; then
             NOTES_FLAG="-F RELEASE_NOTES.md"
