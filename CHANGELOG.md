@@ -5,6 +5,29 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Security
+- Pinned all GitHub Actions across `ci.yml`, `pages.yml`, and `release.yml` to full 40-character commit SHAs, and pinned `staticcheck@v0.8.2` and `govulncheck@v1.11.0` in CI, release, and `Makefile` (#26).
+- Hardened `.github/workflows/release.yml` by passing tag/version inputs via `env:` instead of inline script interpolation, escaping regex metacharacters when extracting changelog notes, adding npm caching, and running full Go and webapp quality gates before bundling (#26).
+- Replaced `time.Now().UnixNano()` auth codes and access tokens in `test/mock-authentik/main.go` with `crypto/rand` hex tokens and derived redirect targets from the validated `redirect_uri` (#26).
+- Replaced broad substring matching for `/api/v4/users/logout` in the webapp logout interceptor with safe URL pathname matching (#25).
+
+### Fixed
+- Gated `enforce_sso`, `auto_redirect_sso`, and `enable_slo` in `/config` on `Enable && IsValid() == nil` and required `cfg.enable` in the webapp before hiding login forms or intercepting logout (#24).
+- Added `withUsernameSuffix` so username collision retries truncate the base username before appending the random suffix instead of stripping the suffix on 22-character usernames, and handled `generateRandomKey` errors (#24).
+- Added a 30-second retry cooldown to `fetchPluginConfig()` and guarded `enhanceProfileAndSecurityEmail()` re-entry so failed `/config` requests no longer trigger a tight infinite retry loop (#24).
+- Fixed `handleDiagnoseConnection` to classify `404`/`5xx`/unexpected token endpoint responses as errors while keeping `200` and expected `400` OAuth grant errors (`unsupported_grant_type`, `invalid_grant`, `unauthorized_client`) passing (#24).
+- Fixed `checkTLSCertificate` to use `u.Port() == ""` and `net.JoinHostPort` so bare IPv6 HTTPS URLs properly default to port `443` (#24).
+- Converted SLO KV tracking and revocation (`trackUserSession`, `revokeUserSessions`, `removeSessionFromSID`, `revokeSessionBySID`) to bounded `KVSetWithOptions` / `KVCompareAndDelete` CAS retry loops, deferred eviction revocation and `KVSIDPrefix` cleanup until CAS succeeds, and tracked already-handled session IDs across retries (#25).
+- Fixed webapp teardown and accessibility issues: canceled queued `requestAnimationFrame` callbacks in `uninitialize()`, always unmounted `this.reactRoot` (including empty-state card), avoided clobbering subsequent `window.fetch` wrappers, cleared `RedirectURIHelper`'s copy-feedback timeout on unmount, and added `htmlFor`/`aria-label`/`disabled`/`aria-hidden` attributes across `RedirectURIHelper`, `ScopeSelector`, and `AuthentikIcon` (#25).
+- Included `LICENSE`, `README.md`, and `CHANGELOG.md` in Docker-built plugin bundles (#26).
+
+### Changed
+- Clarified Authentik scope mappings (`openid`, `email`, `profile` vs the plugin's `Scopes` setting), bumped documented Go requirement to `1.26.10+` (`1.27+` recommended), and aligned **Custom Root CA / Self-Signed Certificate** and **Test Connection** UI labels in `README.md` (#24).
+- Added `server/plugin_test.go`, `webapp/src/utils/__tests__/redirect.test.js`, and `csrf.test.js`, and expanded SLO CAS, `LDAPAccountManager`, `AuthentikLoginButton`, `RedirectURIHelper`, `ScopeSelector`, and `index.test.js` coverage (Go coverage `75.0%` → `76.3%`, Jest `18` → `42` tests) (#25).
+- Added `-race` to `make test`, weekly `docker` Dependabot updates, `timeout-minutes`/bounded wait loop/failure logs for `integration-mock`, `postgres` healthcheck and `service_healthy` dependencies in `test/docker-compose.real-authentik.yml`, `golang:1.27-alpine` in `test/mock-authentik/Dockerfile`, env-var URL overrides in E2E scripts, and `Set-Cookie` flag + invalid/replayed `state` checks in `test/test-login.py` (#26).
+
 ## [1.3.2] - 2026-12-23
 
 ### Security
