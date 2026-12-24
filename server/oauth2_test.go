@@ -239,6 +239,47 @@ func TestHandleGetPublicConfig(t *testing.T) {
 	assert.Equal(t, true, body["enforce_sso"])
 	assert.Equal(t, "Sign in", body["button_text"])
 	assert.Equal(t, "#123456", body["button_color"])
+
+	t.Run("gates enforce_sso, auto_redirect_sso, and enable_slo on enable and validity", func(t *testing.T) {
+		pDisabled, _ := setupTestPluginWithAPI()
+		pDisabled.setConfiguration(&Configuration{
+			Enable:          false,
+			EnforceSSO:      true,
+			AutoRedirectSSO: true,
+			EnableSLO:       true,
+			AuthentikURL:    "https://auth.example.com",
+			ClientID:        "cid",
+			ClientSecret:    "csecret",
+		})
+		req2 := httptest.NewRequest(http.MethodGet, "/config", nil)
+		w2 := httptest.NewRecorder()
+		pDisabled.router.ServeHTTP(w2, req2)
+		assert.Equal(t, http.StatusOK, w2.Code)
+		var body2 map[string]interface{}
+		require.NoError(t, json.NewDecoder(w2.Body).Decode(&body2))
+		assert.Equal(t, false, body2["enable"])
+		assert.Equal(t, false, body2["enforce_sso"])
+		assert.Equal(t, false, body2["auto_redirect_sso"])
+		assert.Equal(t, false, body2["enable_slo"])
+
+		pInvalid, _ := setupTestPluginWithAPI()
+		pInvalid.setConfiguration(&Configuration{
+			Enable:          true,
+			EnforceSSO:      true,
+			AutoRedirectSSO: true,
+			EnableSLO:       true,
+		})
+		req3 := httptest.NewRequest(http.MethodGet, "/config", nil)
+		w3 := httptest.NewRecorder()
+		pInvalid.router.ServeHTTP(w3, req3)
+		assert.Equal(t, http.StatusOK, w3.Code)
+		var body3 map[string]interface{}
+		require.NoError(t, json.NewDecoder(w3.Body).Decode(&body3))
+		assert.Equal(t, false, body3["enable"])
+		assert.Equal(t, false, body3["enforce_sso"])
+		assert.Equal(t, false, body3["auto_redirect_sso"])
+		assert.Equal(t, false, body3["enable_slo"])
+	})
 }
 
 func TestHandleOAuth2Connect(t *testing.T) {
@@ -682,6 +723,31 @@ func TestGetOrCreateUser_CreateDisabledAndUsernameCollision(t *testing.T) {
 		}, &Configuration{AutoCreateAccounts: true})
 		require.NoError(t, err)
 		assert.Equal(t, "mm-alice-2", user.Id)
+	})
+
+	t.Run("truncates 22-char username before appending collision suffix", func(t *testing.T) {
+		longName := "verylongusernamethatex"
+		require.Len(t, longName, 22)
+
+		p, api := setupTestPluginWithAPI()
+		api.On("LogInfo", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).Maybe()
+		api.On("KVGet", KVUserPrefix+"sub-collide-long").Return(nil, nil)
+		api.On("GetUserByEmail", "long@example.com").Return(nil, model.NewAppError("GetUserByEmail", "not_found", nil, "", http.StatusNotFound))
+		api.On("CreateUser", mock.MatchedBy(func(u *model.User) bool {
+			return u.Username == longName
+		})).Return(nil, model.NewAppError("CreateUser", "app.user.save.username_exists.app_error", nil, "username exists", http.StatusBadRequest))
+		api.On("CreateUser", mock.MatchedBy(func(u *model.User) bool {
+			return u.Username != longName && strings.HasPrefix(u.Username, "verylongusernam_") && len(u.Username) == 22
+		})).Return(&model.User{Id: "mm-long-2", Username: "verylongusernam_abc123", Email: "long@example.com"}, nil)
+		api.On("KVSet", KVUserPrefix+"sub-collide-long", []byte("mm-long-2")).Return(nil)
+
+		user, err := p.getOrCreateUser(&AuthentikUserInfo{
+			Subject:  "sub-collide-long",
+			Email:    "long@example.com",
+			Username: longName,
+		}, &Configuration{AutoCreateAccounts: true})
+		require.NoError(t, err)
+		assert.Equal(t, "mm-long-2", user.Id)
 	})
 }
 

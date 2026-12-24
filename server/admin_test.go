@@ -184,6 +184,12 @@ func TestCheckTLSCertificate(t *testing.T) {
 		assert.Contains(t, step.Details, "No TLS certificate file is needed")
 	})
 
+	t.Run("bare IPv6 HTTPS URL appends default port 443", func(t *testing.T) {
+		step := p.checkTLSCertificate("https://[::1]/application/o/mattermost", "", false)
+		assert.Equal(t, "error", step.Status)
+		assert.NotContains(t, step.Details, "missing port")
+	})
+
 	t.Run("HTTPS with self-signed certificate", func(t *testing.T) {
 		// Launch a local TLS server with a self-signed certificate
 		tlsServer := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -480,6 +486,76 @@ func TestHandleDiagnoseConnection(t *testing.T) {
 		assert.Len(t, resp.Steps, 4) // TLS, Discovery, JWKS, Token
 		for _, s := range resp.Steps {
 			assert.Equal(t, "ok", s.Status)
+		}
+	})
+
+	t.Run("classifies token endpoint status codes accurately", func(t *testing.T) {
+		cases := []struct {
+			name        string
+			status      int
+			body        string
+			wantSuccess bool
+			wantStatus  string
+		}{
+			{"400 unsupported_grant_type passes", http.StatusBadRequest, `{"error":"unsupported_grant_type"}`, true, "ok"},
+			{"400 invalid_client fails", http.StatusBadRequest, `{"error":"invalid_client"}`, false, "error"},
+			{"404 not found fails", http.StatusNotFound, `not found`, false, "error"},
+			{"500 internal error fails", http.StatusInternalServerError, `server error`, false, "error"},
+		}
+
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				var mockOIDC *httptest.Server
+				mockOIDC = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					switch r.URL.Path {
+					case "/application/o/mattermost/.well-known/openid-configuration":
+						_ = json.NewEncoder(w).Encode(map[string]interface{}{
+							"issuer":         mockOIDC.URL + "/application/o/mattermost",
+							"jwks_uri":       mockOIDC.URL + "/application/o/mattermost/jwks/",
+							"token_endpoint": mockOIDC.URL + "/application/o/mattermost/token/",
+						})
+					case "/application/o/mattermost/jwks/":
+						_ = json.NewEncoder(w).Encode(map[string]interface{}{
+							"keys": []map[string]interface{}{{"kty": "RSA", "kid": "k1"}},
+						})
+					case "/application/o/mattermost/token/":
+						w.WriteHeader(tc.status)
+						_, _ = w.Write([]byte(tc.body))
+					default:
+						w.WriteHeader(http.StatusNotFound)
+					}
+				}))
+				defer mockOIDC.Close()
+
+				p, api := setupTestPluginWithAPI()
+				api.On("HasPermissionTo", "admin-user-id", model.PermissionManageSystem).Return(true)
+				p.setConfiguration(&Configuration{
+					AuthentikURL:    mockOIDC.URL,
+					ApplicationSlug: "mattermost",
+					ClientID:        "client-id",
+					ClientSecret:    "client-secret",
+				})
+
+				req := httptest.NewRequest(http.MethodPost, "/api/v1/admin/diagnose", strings.NewReader("{}"))
+				req.Header.Set("Mattermost-User-Id", "admin-user-id")
+				w := httptest.NewRecorder()
+				p.router.ServeHTTP(w, req)
+
+				assert.Equal(t, http.StatusOK, w.Code)
+				var resp DiagnosticResponse
+				require.NoError(t, json.NewDecoder(w.Body).Decode(&resp))
+				assert.Equal(t, tc.wantSuccess, resp.Success)
+
+				var tokenStep *DiagnosticStep
+				for i := range resp.Steps {
+					if resp.Steps[i].Name == "Client ID & Secret Credentials" {
+						tokenStep = &resp.Steps[i]
+						break
+					}
+				}
+				require.NotNil(t, tokenStep)
+				assert.Equal(t, tc.wantStatus, tokenStep.Status)
+			})
 		}
 	})
 }

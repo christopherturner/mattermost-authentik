@@ -166,7 +166,23 @@ describe('PluginClass routing and SLO hooks', () => {
         expect(pluginNoSLO.redirectTo).not.toHaveBeenCalled();
         pluginNoSLO.uninitialize();
 
-        // Authentik user with enable_slo: true redirects to /oauth2/logout BEFORE calling native logout
+        // Authentik user with enable: false and enable_slo: true should not redirect
+        const pluginDisabledSLO = new PluginClass();
+        pluginDisabledSLO.pluginConfig = { enable: false, enable_slo: true };
+        pluginDisabledSLO.redirectTo = jest.fn();
+        pluginDisabledSLO.store = {
+            getState: () => ({
+                entities: {
+                    users: { currentUserId: 'u1', profiles: { u1: { id: 'u1', auth_service: 'authentik' } } },
+                },
+            }),
+        };
+        pluginDisabledSLO.setupLogoutInterceptor();
+        await window.fetch('/api/v4/users/logout', { method: 'POST' });
+        expect(pluginDisabledSLO.redirectTo).not.toHaveBeenCalled();
+        pluginDisabledSLO.uninitialize();
+
+        // Authentik user with enable: true and enable_slo: true redirects to /oauth2/logout BEFORE calling native logout
         const origResponse = global.Response;
         global.Response = function ResponseStub(body, init) {
             this.body = body;
@@ -177,7 +193,7 @@ describe('PluginClass routing and SLO hooks', () => {
             const origFetchSLO = jest.fn().mockResolvedValue({ ok: true });
             window.fetch = origFetchSLO;
             const pluginSLO = new PluginClass();
-            pluginSLO.pluginConfig = { enable_slo: true };
+            pluginSLO.pluginConfig = { enable: true, enable_slo: true };
             pluginSLO.redirectTo = jest.fn();
             pluginSLO.store = {
                 getState: () => ({
@@ -194,5 +210,32 @@ describe('PluginClass routing and SLO hooks', () => {
         } finally {
             global.Response = origResponse;
         }
+    });
+
+    test('enhanceProfileAndSecurityEmail does not retry /config tightly after failure', async () => {
+        const fetchMock = jest.fn().mockResolvedValue({ ok: false, status: 500 });
+        window.fetch = fetchMock;
+
+        const plugin = new PluginClass();
+        plugin.store = {
+            getState: () => ({
+                entities: {
+                    users: {
+                        currentUserId: 'u1',
+                        profiles: { u1: { id: 'u1', auth_service: 'authentik', email: 'alice@example.com' } },
+                    },
+                },
+            }),
+        };
+
+        plugin.enhanceProfileAndSecurityEmail();
+        await Promise.resolve();
+        await Promise.resolve();
+        expect(fetchMock).toHaveBeenCalledTimes(1);
+
+        // Calling again within cooldown does not trigger another fetch
+        plugin.enhanceProfileAndSecurityEmail();
+        await Promise.resolve();
+        expect(fetchMock).toHaveBeenCalledTimes(1);
     });
 });

@@ -8,12 +8,14 @@ import RedirectURIHelper from './components/RedirectURIHelper';
 import { getSafeRedirectPath } from './utils/redirect';
 
 const PLUGIN_ID = 'io.christopherturner.mattermost-authentik';
+const CONFIG_RETRY_COOLDOWN_MS = 30000;
 
 class PluginClass {
     constructor() {
         this.observer = null;
         this.reactRoot = null;
         this.store = null;
+        this.lastConfigFetchFailure = 0;
     }
 
     initialize(registry, store) {
@@ -71,16 +73,28 @@ class PluginClass {
         this.observer.observe(document.body, { childList: true, subtree: true });
     }
 
+    shouldRetryConfigFetch() {
+        return !this.lastConfigFetchFailure || (Date.now() - this.lastConfigFetchFailure) >= CONFIG_RETRY_COOLDOWN_MS;
+    }
+
     async fetchPluginConfig() {
         if (this.pluginConfig) {
             return this.pluginConfig;
+        }
+        if (!this.shouldRetryConfigFetch()) {
+            return {};
         }
         try {
             const res = await fetch(`/plugins/${PLUGIN_ID}/config`);
             if (res.ok) {
                 this.pluginConfig = await res.json();
+                this.lastConfigFetchFailure = 0;
+            } else {
+                this.lastConfigFetchFailure = Date.now();
             }
-        } catch (e) {}
+        } catch (e) {
+            this.lastConfigFetchFailure = Date.now();
+        }
         return this.pluginConfig || {};
     }
 
@@ -222,7 +236,7 @@ class PluginClass {
         // If EnforceSSO is active, hide the username/password form for seamless SSO UX.
         // Server-side enforcement is handled by the plugin's UserWillLogIn hook.
         this.fetchPluginConfig().then((cfg) => {
-            if (cfg && cfg.enforce_sso) {
+            if (cfg && cfg.enable && cfg.enforce_sso) {
                 const formsToHide = document.querySelectorAll('form.login-form, .signup-body-card-form, #login_section, .login-body-card-form-divider, .signup-body-card-form-divider');
                 formsToHide.forEach((f) => {
                     f.style.display = 'none';
@@ -254,11 +268,13 @@ class PluginClass {
             return;
         }
 
-        if (!this.pluginConfig && !this.fetchingConfig) {
+        if (!this.pluginConfig && !this.fetchingConfig && this.shouldRetryConfigFetch()) {
             this.fetchingConfig = true;
             this.fetchPluginConfig().then(() => {
                 this.fetchingConfig = false;
-                this.enhanceProfileAndSecurityEmail();
+                if (this.pluginConfig) {
+                    this.enhanceProfileAndSecurityEmail();
+                }
             });
         }
 
@@ -574,7 +590,7 @@ class PluginClass {
 
             if (isLogoutCall && isAuthentikUser) {
                 const cfg = await this.fetchPluginConfig();
-                if (cfg && cfg.enable_slo) {
+                if (cfg && cfg.enable && cfg.enable_slo) {
                     // Redirect while the session is still valid so Mattermost passes
                     // Mattermost-User-Id to /oauth2/logout and all tracked devices are revoked.
                     this.redirectTo(`/plugins/${PLUGIN_ID}/oauth2/logout`);

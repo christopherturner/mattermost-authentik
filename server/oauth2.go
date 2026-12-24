@@ -59,11 +59,12 @@ func isAllowedMobileScheme(redirect string) bool {
 func (p *Plugin) handleGetPublicConfig(w http.ResponseWriter, r *http.Request) {
 	config := p.getConfiguration()
 
+	enabled := config.Enable && config.IsValid() == nil
 	publicConfig := map[string]interface{}{
-		"enable":            config.Enable && config.IsValid() == nil,
-		"enforce_sso":       config.EnforceSSO,
-		"auto_redirect_sso": config.EnforceSSO && config.AutoRedirectSSO,
-		"enable_slo":        config.EnableSLO,
+		"enable":            enabled,
+		"enforce_sso":       enabled && config.EnforceSSO,
+		"auto_redirect_sso": enabled && config.EnforceSSO && config.AutoRedirectSSO,
+		"enable_slo":        enabled && config.EnableSLO,
 		"button_text":       config.ButtonText,
 		"button_color":      config.ButtonColor,
 	}
@@ -522,10 +523,13 @@ func (p *Plugin) getOrCreateUser(userInfo *AuthentikUserInfo, config *Configurat
 
 	createdUser, appErr := p.API.CreateUser(newUser)
 	if appErr != nil {
-		// If username already taken, add a unique suffix
+		// If username already taken, add a unique suffix while keeping the 22-char limit.
 		if strings.Contains(appErr.Message, "username") || appErr.Id == "app.user.save.username_exists.app_error" {
-			suffix, _ := generateRandomKey(3)
-			newUser.Username = sanitizeUsername(newUser.Username + "_" + suffix)
+			suffix, suffixErr := generateRandomKey(3)
+			if suffixErr != nil {
+				return nil, fmt.Errorf("failed to generate username suffix: %w", suffixErr)
+			}
+			newUser.Username = withUsernameSuffix(newUser.Username, suffix)
 			createdUser, appErr = p.API.CreateUser(newUser)
 			if appErr != nil {
 				return nil, fmt.Errorf("failed to create user with suffix: %s", appErr.Error())

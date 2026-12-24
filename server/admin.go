@@ -509,7 +509,10 @@ func (p *Plugin) handleDiagnoseConnection(w http.ResponseWriter, r *http.Request
 				} else {
 					defer tokenResp.Body.Close()
 					bodyBytes, _ := io.ReadAll(io.LimitReader(tokenResp.Body, 1<<20))
-					bodyStr := string(bodyBytes)
+					var oauthErr struct {
+						Error string `json:"error"`
+					}
+					_ = json.Unmarshal(bodyBytes, &oauthErr)
 
 					if tokenResp.StatusCode == http.StatusOK {
 						steps = append(steps, DiagnosticStep{
@@ -528,7 +531,7 @@ func (p *Plugin) handleDiagnoseConnection(w http.ResponseWriter, r *http.Request
 							LatencyMs: tokenLatency,
 							Details:   "Authentication failed (HTTP 401): Client ID or Client Secret rejected by Authentik. Please double check credentials.",
 						})
-					} else if strings.Contains(bodyStr, "invalid_client") {
+					} else if oauthErr.Error == "invalid_client" {
 						overallSuccess = false
 						steps = append(steps, DiagnosticStep{
 							Name:      "Client ID & Secret Credentials",
@@ -537,14 +540,27 @@ func (p *Plugin) handleDiagnoseConnection(w http.ResponseWriter, r *http.Request
 							LatencyMs: tokenLatency,
 							Details:   "Authentik rejected client credentials: 'invalid_client'. Check Client ID and Secret in your Authentik Provider.",
 						})
-					} else {
-						// Token endpoint is reachable and Authentik processed the request without rejecting credentials
+					} else if tokenResp.StatusCode == http.StatusBadRequest && (oauthErr.Error == "unsupported_grant_type" || oauthErr.Error == "invalid_grant" || oauthErr.Error == "unauthorized_client") {
+						// Expected when the provider only enables authorization_code and rejects client_credentials after authenticating the client.
 						steps = append(steps, DiagnosticStep{
 							Name:      "Client ID & Secret Credentials",
 							Status:    "ok",
 							URL:       parsedToken.String(),
 							LatencyMs: tokenLatency,
-							Details:   "Authentik token endpoint reachable and responsive.",
+							Details:   fmt.Sprintf("Authentik token endpoint reachable and processed the request (%s; client_credentials grant is not enabled on this provider).", oauthErr.Error),
+						})
+					} else {
+						overallSuccess = false
+						details := fmt.Sprintf("Unexpected HTTP %d from token endpoint at %s.", tokenResp.StatusCode, parsedToken.String())
+						if oauthErr.Error != "" {
+							details = fmt.Sprintf("Token endpoint returned HTTP %d ('%s') at %s.", tokenResp.StatusCode, oauthErr.Error, parsedToken.String())
+						}
+						steps = append(steps, DiagnosticStep{
+							Name:      "Client ID & Secret Credentials",
+							Status:    "error",
+							URL:       parsedToken.String(),
+							LatencyMs: tokenLatency,
+							Details:   details,
 						})
 					}
 				}
@@ -583,8 +599,8 @@ func (p *Plugin) checkTLSCertificate(targetURL string, customCert string, skipTL
 	}
 
 	host := u.Host
-	if !strings.Contains(host, ":") {
-		host = host + ":443"
+	if u.Port() == "" {
+		host = net.JoinHostPort(u.Hostname(), "443")
 	}
 
 	dialer := &net.Dialer{
