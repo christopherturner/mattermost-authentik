@@ -108,6 +108,7 @@ export default function ScopeSelector(props) {
                                         onClick={() => handleRemoveScope(scope)}
                                         disabled={disabled}
                                         title={`Remove ${scope}`}
+                                        aria-label={`Remove ${scope}`}
                                         style={{
                                             background: 'none',
                                             border: 'none',
@@ -150,6 +151,7 @@ export default function ScopeSelector(props) {
                                 type="button"
                                 className="btn btn-default btn-xs"
                                 onClick={() => handleAddScope(customInput)}
+                                disabled={disabled}
                                 style={{ padding: '1px 6px', fontSize: '11px', borderRadius: '3px' }}
                             >
                                 Add

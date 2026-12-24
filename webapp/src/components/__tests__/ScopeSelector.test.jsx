@@ -26,7 +26,7 @@ describe('ScopeSelector', () => {
             />
         );
 
-        const removeBtn = screen.getByTitle('Remove offline_access');
+        const removeBtn = screen.getByRole('button', { name: 'Remove offline_access' });
         fireEvent.click(removeBtn);
 
         expect(onChange).toHaveBeenCalledWith('Scope', 'openid profile email groups');
@@ -42,5 +42,16 @@ describe('ScopeSelector', () => {
         fireEvent.keyDown(input, { key: 'Enter' });
 
         expect(onChange).toHaveBeenCalledWith('Scope', 'openid profile email groups offline_access custom_scope');
+    });
+
+    test('disables inline Add button when component is disabled', () => {
+        const onChange = jest.fn();
+        render(<ScopeSelector id="Scope" value="openid profile email groups" onChange={onChange} disabled={true} />);
+
+        const input = screen.getByPlaceholderText('+ add scope');
+        fireEvent.change(input, { target: { value: 'custom_scope' } });
+
+        const addBtn = screen.getByRole('button', { name: 'Add' });
+        expect(addBtn.disabled).toBe(true);
     });
 });

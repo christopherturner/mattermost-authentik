@@ -481,7 +481,9 @@ func TestHandleOAuth2Callback(t *testing.T) {
 		}, nil)
 		api.On("KVSet", KVUserPrefix+"sub-123", []byte("mm-user-1")).Return(nil)
 		api.On("KVGet", KVUserSessionsPrefix+"mm-user-1").Return(nil, nil)
-		api.On("KVSetWithExpiry", KVUserSessionsPrefix+"mm-user-1", mock.Anything, mock.AnythingOfType("int64")).Return(nil)
+		api.On("KVSetWithOptions", KVUserSessionsPrefix+"mm-user-1", mock.Anything, mock.MatchedBy(func(opts model.PluginKVSetOptions) bool {
+			return opts.Atomic && opts.OldValue == nil && opts.ExpireInSeconds >= 60
+		})).Return(true, nil)
 		api.On("CreateSession", mock.AnythingOfType("*model.Session")).Return(&model.Session{
 			Id:        "sess-1",
 			Token:     "tok-secret",

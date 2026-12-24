@@ -13,9 +13,11 @@ const CONFIG_RETRY_COOLDOWN_MS = 30000;
 class PluginClass {
     constructor() {
         this.observer = null;
+        this.rafId = null;
         this.reactRoot = null;
         this.store = null;
         this.lastConfigFetchFailure = 0;
+        this.wrappedFetch = null;
     }
 
     initialize(registry, store) {
@@ -57,7 +59,8 @@ class PluginClass {
                 return;
             }
             scheduled = true;
-            window.requestAnimationFrame(() => {
+            this.rafId = window.requestAnimationFrame(() => {
+                this.rafId = null;
                 scheduled = false;
                 this.injectLoginButtonFallback();
                 this.enhanceProfileAndSecurityEmail();
@@ -576,9 +579,21 @@ class PluginClass {
         const originalFetch = window.fetch.bind(window);
         this.originalFetch = originalFetch;
 
-        window.fetch = async (input, init) => {
+        const wrappedFetch = async (input, init) => {
+            if (!this.initialized) {
+                return originalFetch(input, init);
+            }
+
             const urlStr = typeof input === 'string' ? input : (input && input.url) || '';
-            const isLogoutCall = urlStr.includes('/api/v4/users/logout');
+            let isLogoutCall = false;
+            if (urlStr) {
+                try {
+                    const parsed = new URL(urlStr, window.location.origin);
+                    isLogoutCall = parsed.pathname === '/api/v4/users/logout' || parsed.pathname.endsWith('/api/v4/users/logout');
+                } catch {
+                    isLogoutCall = false;
+                }
+            }
 
             let isAuthentikUser = false;
             if (isLogoutCall && this.store) {
@@ -600,13 +615,24 @@ class PluginClass {
 
             return originalFetch(input, init);
         };
+
+        this.wrappedFetch = wrappedFetch;
+        window.fetch = wrappedFetch;
     }
 
     uninitialize() {
         this.initialized = false;
         if (this.originalFetch && typeof window !== 'undefined') {
-            window.fetch = this.originalFetch;
+            if (window.fetch === this.wrappedFetch) {
+                window.fetch = this.originalFetch;
+            }
             this.originalFetch = null;
+            this.wrappedFetch = null;
+        }
+
+        if (this.rafId !== null && typeof window !== 'undefined' && typeof window.cancelAnimationFrame === 'function') {
+            window.cancelAnimationFrame(this.rafId);
+            this.rafId = null;
         }
 
         if (this.observer) {
@@ -614,12 +640,13 @@ class PluginClass {
             this.observer = null;
         }
 
+        if (this.reactRoot) {
+            try { this.reactRoot.unmount(); } catch (e) {}
+            this.reactRoot = null;
+        }
+
         const btnContainer = document.getElementById('mattermost-authentik-btn-container');
         if (btnContainer) {
-            if (this.reactRoot) {
-                try { this.reactRoot.unmount(); } catch (e) {}
-                this.reactRoot = null;
-            }
             btnContainer.remove();
         }
 

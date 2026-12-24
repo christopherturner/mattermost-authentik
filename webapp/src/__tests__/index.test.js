@@ -136,6 +136,7 @@ describe('PluginClass routing and SLO hooks', () => {
 
         // Non-Authentik user should not redirect
         const pluginNonAuth = new PluginClass();
+        pluginNonAuth.initialized = true;
         pluginNonAuth.pluginConfig = { enable_slo: true };
         pluginNonAuth.redirectTo = jest.fn();
         pluginNonAuth.store = {
@@ -152,6 +153,7 @@ describe('PluginClass routing and SLO hooks', () => {
 
         // Authentik user with enable_slo: false should not redirect
         const pluginNoSLO = new PluginClass();
+        pluginNoSLO.initialized = true;
         pluginNoSLO.pluginConfig = { enable_slo: false };
         pluginNoSLO.redirectTo = jest.fn();
         pluginNoSLO.store = {
@@ -168,6 +170,7 @@ describe('PluginClass routing and SLO hooks', () => {
 
         // Authentik user with enable: false and enable_slo: true should not redirect
         const pluginDisabledSLO = new PluginClass();
+        pluginDisabledSLO.initialized = true;
         pluginDisabledSLO.pluginConfig = { enable: false, enable_slo: true };
         pluginDisabledSLO.redirectTo = jest.fn();
         pluginDisabledSLO.store = {
@@ -193,6 +196,7 @@ describe('PluginClass routing and SLO hooks', () => {
             const origFetchSLO = jest.fn().mockResolvedValue({ ok: true });
             window.fetch = origFetchSLO;
             const pluginSLO = new PluginClass();
+            pluginSLO.initialized = true;
             pluginSLO.pluginConfig = { enable: true, enable_slo: true };
             pluginSLO.redirectTo = jest.fn();
             pluginSLO.store = {
@@ -203,9 +207,14 @@ describe('PluginClass routing and SLO hooks', () => {
                 }),
             };
             pluginSLO.setupLogoutInterceptor();
+            // Unrelated URL carrying /api/v4/users/logout in query string must not trigger SLO redirect
+            await window.fetch('/api/v4/posts?next=/api/v4/users/logout', { method: 'GET' });
+            expect(pluginSLO.redirectTo).not.toHaveBeenCalled();
+            expect(origFetchSLO).toHaveBeenCalledTimes(1);
+
             await window.fetch('/api/v4/users/logout', { method: 'POST' });
             expect(pluginSLO.redirectTo).toHaveBeenCalledWith('/plugins/io.christopherturner.mattermost-authentik/oauth2/logout');
-            expect(origFetchSLO).not.toHaveBeenCalled();
+            expect(origFetchSLO).toHaveBeenCalledTimes(1);
             pluginSLO.uninitialize();
         } finally {
             global.Response = origResponse;
@@ -237,5 +246,73 @@ describe('PluginClass routing and SLO hooks', () => {
         plugin.enhanceProfileAndSecurityEmail();
         await Promise.resolve();
         expect(fetchMock).toHaveBeenCalledTimes(1);
+    });
+
+    test('uninitialize unmounts reactRoot even when empty-state card is active', () => {
+        document.body.innerHTML = '<div id="mattermost-authentik-empty-state-card"></div>';
+        const plugin = new PluginClass();
+        const unmount = jest.fn();
+        plugin.reactRoot = { unmount };
+
+        plugin.uninitialize();
+
+        expect(unmount).toHaveBeenCalledTimes(1);
+        expect(plugin.reactRoot).toBeNull();
+        expect(document.getElementById('mattermost-authentik-empty-state-card')).toBeNull();
+    });
+
+    test('uninitialize cancels pending requestAnimationFrame', () => {
+        const origRAF = window.requestAnimationFrame;
+        const origCAF = window.cancelAnimationFrame;
+        window.requestAnimationFrame = jest.fn().mockReturnValue(42);
+        window.cancelAnimationFrame = jest.fn();
+        const origMO = window.MutationObserver;
+        window.MutationObserver = class {
+            observe() {}
+            disconnect() {}
+        };
+
+        try {
+            const plugin = new PluginClass();
+            plugin.setupDOMObserver();
+            expect(plugin.rafId).toBe(42);
+
+            plugin.uninitialize();
+            expect(window.cancelAnimationFrame).toHaveBeenCalledWith(42);
+            expect(plugin.rafId).toBeNull();
+        } finally {
+            window.requestAnimationFrame = origRAF;
+            window.cancelAnimationFrame = origCAF;
+            window.MutationObserver = origMO;
+        }
+    });
+
+    test('uninitialize does not clobber fetch wrapper installed by another plugin and passes through when inactive', async () => {
+        const origFetch = jest.fn().mockResolvedValue({ ok: true });
+        window.fetch = origFetch;
+
+        const plugin = new PluginClass();
+        plugin.initialized = true;
+        plugin.pluginConfig = { enable_slo: true };
+        plugin.redirectTo = jest.fn();
+        plugin.store = {
+            getState: () => ({
+                entities: {
+                    users: { currentUserId: 'u1', profiles: { u1: { id: 'u1', auth_service: 'authentik' } } },
+                },
+            }),
+        };
+        plugin.setupLogoutInterceptor();
+        const ourWrapper = window.fetch;
+
+        const otherPluginWrapper = jest.fn((input, init) => ourWrapper(input, init));
+        window.fetch = otherPluginWrapper;
+
+        plugin.uninitialize();
+
+        expect(window.fetch).toBe(otherPluginWrapper);
+        await window.fetch('/api/v4/users/logout', { method: 'POST' });
+        expect(plugin.redirectTo).not.toHaveBeenCalled();
+        expect(origFetch).toHaveBeenCalledWith('/api/v4/users/logout', { method: 'POST' });
     });
 });

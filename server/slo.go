@@ -21,6 +21,7 @@ const (
 
 	backChannelLogoutEvent = "http://schemas.openid.net/event/backchannel-logout"
 	maxTrackedSessions     = 20
+	maxKVRetries           = 5
 )
 
 type trackedSession struct {
@@ -38,62 +39,135 @@ func (p *Plugin) trackUserSession(userID, sessionID, sid string, expiresAt int64
 	now := model.GetMillis()
 	kvKey := KVUserSessionsPrefix + userID
 
-	// shortcut: non-atomic read-modify-write; simultaneous multi-device logins for one user may drop one tracked session
-	var sessions []trackedSession
-	if data, appErr := p.API.KVGet(kvKey); appErr == nil && len(data) > 0 {
-		_ = json.Unmarshal(data, &sessions)
+	var evictedSessions []trackedSession
+	wroteUserSessions := false
+	ttl := max((expiresAt-now)/1000, 60)
+
+	for attempt := 0; attempt < maxKVRetries; attempt++ {
+		prev, appErr := p.API.KVGet(kvKey)
+		if appErr != nil {
+			p.API.LogWarn("Failed to read tracked SSO sessions", "user_id", userID, "error", appErr.Error())
+			break
+		}
+		if len(prev) == 0 {
+			prev = nil
+		}
+
+		var sessions []trackedSession
+		if prev != nil {
+			_ = json.Unmarshal(prev, &sessions)
+		}
+
+		active := make([]trackedSession, 0, len(sessions)+1)
+		for _, s := range sessions {
+			if s.ExpiresAt > now && s.SessionID != sessionID {
+				active = append(active, s)
+			}
+		}
+		active = append(active, trackedSession{
+			SessionID: sessionID,
+			SID:       sid,
+			ExpiresAt: expiresAt,
+		})
+
+		var evicted []trackedSession
+		for len(active) > maxTrackedSessions {
+			evicted = append(evicted, active[0])
+			active = active[1:]
+		}
+
+		maxExpiresAt := expiresAt
+		for _, s := range active {
+			if s.ExpiresAt > maxExpiresAt {
+				maxExpiresAt = s.ExpiresAt
+			}
+		}
+		ttl = max((maxExpiresAt-now)/1000, 60)
+
+		encoded, err := json.Marshal(active)
+		if err != nil {
+			break
+		}
+
+		ok, setErr := p.API.KVSetWithOptions(kvKey, encoded, model.PluginKVSetOptions{
+			Atomic:          true,
+			OldValue:        prev,
+			ExpireInSeconds: ttl,
+		})
+		if setErr != nil {
+			p.API.LogWarn("Failed to write tracked SSO sessions", "user_id", userID, "error", setErr.Error())
+			break
+		}
+		if ok {
+			evictedSessions = evicted
+			wroteUserSessions = true
+			break
+		}
+		if attempt == maxKVRetries-1 {
+			p.API.LogWarn("Exhausted retries updating tracked SSO sessions", "user_id", userID)
+		}
 	}
 
-	active := make([]trackedSession, 0, len(sessions)+1)
-	for _, s := range sessions {
-		if s.ExpiresAt > now && s.SessionID != sessionID {
-			active = append(active, s)
+	if wroteUserSessions {
+		for _, evicted := range evictedSessions {
+			if err := p.API.RevokeSession(evicted.SessionID); err != nil {
+				p.API.LogWarn("Failed to revoke evicted oldest SSO session", "session_id", evicted.SessionID, "error", err.Error())
+			}
+			if evicted.SID != "" {
+				p.removeSessionFromSID(evicted.SID, evicted.SessionID)
+			}
 		}
-	}
-	active = append(active, trackedSession{
-		SessionID: sessionID,
-		SID:       sid,
-		ExpiresAt: expiresAt,
-	})
-	for len(active) > maxTrackedSessions {
-		evicted := active[0]
-		active = active[1:]
-		if err := p.API.RevokeSession(evicted.SessionID); err != nil {
-			p.API.LogWarn("Failed to revoke evicted oldest SSO session", "session_id", evicted.SessionID, "error", err.Error())
-		}
-	}
-
-	maxExpiresAt := expiresAt
-	for _, s := range active {
-		if s.ExpiresAt > maxExpiresAt {
-			maxExpiresAt = s.ExpiresAt
-		}
-	}
-	ttl := max((maxExpiresAt-now)/1000, 60)
-	if encoded, err := json.Marshal(active); err == nil {
-		_ = p.API.KVSetWithExpiry(kvKey, encoded, ttl)
 	}
 
 	if sid != "" {
 		sidKey := KVSIDPrefix + sid
-		var sidSessions []string
-		if data, appErr := p.API.KVGet(sidKey); appErr == nil && len(data) > 0 {
-			if json.Unmarshal(data, &sidSessions) != nil {
-				sidSessions = []string{string(data)}
-			}
-		}
-		found := false
-		for _, id := range sidSessions {
-			if id == sessionID {
-				found = true
+		for attempt := 0; attempt < maxKVRetries; attempt++ {
+			prev, appErr := p.API.KVGet(sidKey)
+			if appErr != nil {
+				p.API.LogWarn("Failed to read OIDC sid session mapping", "sid", sid, "error", appErr.Error())
 				break
 			}
-		}
-		if !found {
+			if len(prev) == 0 {
+				prev = nil
+			}
+
+			var sidSessions []string
+			if prev != nil {
+				if json.Unmarshal(prev, &sidSessions) != nil {
+					sidSessions = []string{string(prev)}
+				}
+			}
+			found := false
+			for _, id := range sidSessions {
+				if id == sessionID {
+					found = true
+					break
+				}
+			}
+			if found {
+				break
+			}
 			sidSessions = append(sidSessions, sessionID)
-		}
-		if encoded, err := json.Marshal(sidSessions); err == nil {
-			_ = p.API.KVSetWithExpiry(sidKey, encoded, ttl)
+
+			encoded, err := json.Marshal(sidSessions)
+			if err != nil {
+				break
+			}
+			ok, setErr := p.API.KVSetWithOptions(sidKey, encoded, model.PluginKVSetOptions{
+				Atomic:          true,
+				OldValue:        prev,
+				ExpireInSeconds: ttl,
+			})
+			if setErr != nil {
+				p.API.LogWarn("Failed to write OIDC sid session mapping", "sid", sid, "error", setErr.Error())
+				break
+			}
+			if ok {
+				break
+			}
+			if attempt == maxKVRetries-1 {
+				p.API.LogWarn("Exhausted retries updating OIDC sid session mapping", "sid", sid)
+			}
 		}
 	}
 }
@@ -123,54 +197,91 @@ func (p *Plugin) revokeUserSessions(userID string) (int, error) {
 	}
 
 	kvKey := KVUserSessionsPrefix + userID
-	data, appErr := p.API.KVGet(kvKey)
-	if appErr != nil || len(data) == 0 {
-		return 0, nil
-	}
-
-	var sessions []trackedSession
-	if err := json.Unmarshal(data, &sessions); err != nil {
-		return 0, nil
-	}
-
 	now := model.GetMillis()
 	revoked := 0
-	var remaining []trackedSession
+	revokedIDs := make(map[string]bool)
+	failedIDs := make(map[string]bool)
 	var firstErr error
 
-	for _, s := range sessions {
-		if s.ExpiresAt <= now {
-			continue
+	for attempt := 0; attempt < maxKVRetries; attempt++ {
+		prev, appErr := p.API.KVGet(kvKey)
+		if appErr != nil || len(prev) == 0 {
+			return revoked, firstErr
 		}
-		if err := p.tryRevokeSession(s.SessionID); err != nil {
-			p.API.LogWarn("Failed to revoke Mattermost session during SLO", "session_id", s.SessionID, "error", err.Error())
-			remaining = append(remaining, s)
-			if firstErr == nil {
-				firstErr = fmt.Errorf("failed to revoke session %s: %s", s.SessionID, err.Error())
+
+		var sessions []trackedSession
+		if err := json.Unmarshal(prev, &sessions); err != nil {
+			return revoked, firstErr
+		}
+
+		var remaining []trackedSession
+		for _, s := range sessions {
+			if s.ExpiresAt <= now || revokedIDs[s.SessionID] {
+				continue
+			}
+			if failedIDs[s.SessionID] {
+				remaining = append(remaining, s)
+				continue
+			}
+			if err := p.tryRevokeSession(s.SessionID); err != nil {
+				p.API.LogWarn("Failed to revoke Mattermost session during SLO", "session_id", s.SessionID, "error", err.Error())
+				failedIDs[s.SessionID] = true
+				remaining = append(remaining, s)
+				if firstErr == nil {
+					firstErr = fmt.Errorf("failed to revoke session %s: %s", s.SessionID, err.Error())
+				}
+				continue
+			}
+			revokedIDs[s.SessionID] = true
+			revoked++
+			if s.SID != "" {
+				p.removeSessionFromSID(s.SID, s.SessionID)
+			}
+		}
+
+		if len(remaining) > 0 {
+			maxExpiresAt := now
+			for _, s := range remaining {
+				if s.ExpiresAt > maxExpiresAt {
+					maxExpiresAt = s.ExpiresAt
+				}
+			}
+			encoded, err := json.Marshal(remaining)
+			if err != nil {
+				return revoked, firstErr
+			}
+			ok, setErr := p.API.KVSetWithOptions(kvKey, encoded, model.PluginKVSetOptions{
+				Atomic:          true,
+				OldValue:        prev,
+				ExpireInSeconds: max((maxExpiresAt-now)/1000, 60),
+			})
+			if setErr != nil {
+				p.API.LogWarn("Failed to update remaining SSO sessions", "user_id", userID, "error", setErr.Error())
+				return revoked, firstErr
+			}
+			if ok {
+				return revoked, firstErr
+			}
+			if attempt == maxKVRetries-1 {
+				p.API.LogWarn("Exhausted retries updating remaining SSO sessions", "user_id", userID)
 			}
 			continue
 		}
-		revoked++
-		if s.SID != "" {
-			p.removeSessionFromSID(s.SID, s.SessionID)
+
+		deleted, delErr := p.API.KVCompareAndDelete(kvKey, prev)
+		if delErr != nil {
+			p.API.LogWarn("Failed to delete empty SSO sessions key", "user_id", userID, "error", delErr.Error())
+			return revoked, firstErr
+		}
+		if deleted {
+			return revoked, firstErr
+		}
+		if attempt == maxKVRetries-1 {
+			p.API.LogWarn("Exhausted retries deleting empty SSO sessions key", "user_id", userID)
 		}
 	}
 
-	if len(remaining) > 0 {
-		maxExpiresAt := now
-		for _, s := range remaining {
-			if s.ExpiresAt > maxExpiresAt {
-				maxExpiresAt = s.ExpiresAt
-			}
-		}
-		if encoded, err := json.Marshal(remaining); err == nil {
-			_ = p.API.KVSetWithExpiry(kvKey, encoded, max((maxExpiresAt-now)/1000, 60))
-		}
-		return revoked, firstErr
-	}
-
-	_ = p.API.KVDelete(kvKey)
-	return revoked, nil
+	return revoked, firstErr
 }
 
 func (p *Plugin) removeSessionFromSID(sid, sessionID string) {
@@ -178,30 +289,52 @@ func (p *Plugin) removeSessionFromSID(sid, sessionID string) {
 		return
 	}
 	sidKey := KVSIDPrefix + sid
-	data, appErr := p.API.KVGet(sidKey)
-	if appErr != nil || len(data) == 0 {
-		return
-	}
-	var sessionIDs []string
-	if err := json.Unmarshal(data, &sessionIDs); err != nil {
-		if string(data) == sessionID {
-			_ = p.API.KVDelete(sidKey)
+	for attempt := 0; attempt < maxKVRetries; attempt++ {
+		prev, appErr := p.API.KVGet(sidKey)
+		if appErr != nil || len(prev) == 0 {
+			return
 		}
-		return
-	}
-	remaining := make([]string, 0, len(sessionIDs))
-	for _, id := range sessionIDs {
-		if id != "" && id != sessionID {
-			remaining = append(remaining, id)
+		var sessionIDs []string
+		if err := json.Unmarshal(prev, &sessionIDs); err != nil {
+			if string(prev) == sessionID {
+				deleted, delErr := p.API.KVCompareAndDelete(sidKey, prev)
+				if delErr != nil || deleted {
+					return
+				}
+				continue
+			}
+			return
+		}
+		remaining := make([]string, 0, len(sessionIDs))
+		for _, id := range sessionIDs {
+			if id != "" && id != sessionID {
+				remaining = append(remaining, id)
+			}
+		}
+		if len(remaining) == 0 {
+			deleted, delErr := p.API.KVCompareAndDelete(sidKey, prev)
+			if delErr != nil || deleted {
+				return
+			}
+			continue
+		}
+		if len(remaining) == len(sessionIDs) {
+			return
+		}
+		encoded, err := json.Marshal(remaining)
+		if err != nil {
+			return
+		}
+		ok, setErr := p.API.KVSetWithOptions(sidKey, encoded, model.PluginKVSetOptions{
+			Atomic:          true,
+			OldValue:        prev,
+			ExpireInSeconds: p.sessionTTLSeconds(),
+		})
+		if setErr != nil || ok {
+			return
 		}
 	}
-	if len(remaining) == 0 {
-		_ = p.API.KVDelete(sidKey)
-		return
-	}
-	if encoded, err := json.Marshal(remaining); err == nil {
-		_ = p.API.KVSetWithExpiry(sidKey, encoded, p.sessionTTLSeconds())
-	}
+	p.API.LogWarn("Exhausted retries removing session from OIDC sid mapping", "sid", sid, "session_id", sessionID)
 }
 
 func (p *Plugin) revokeSessionBySID(sid string) (bool, error) {
@@ -210,40 +343,81 @@ func (p *Plugin) revokeSessionBySID(sid string) (bool, error) {
 	}
 
 	kvKey := KVSIDPrefix + sid
-	data, appErr := p.API.KVGet(kvKey)
-	if appErr != nil || len(data) == 0 {
-		return false, nil
-	}
-
-	var sessionIDs []string
-	if err := json.Unmarshal(data, &sessionIDs); err != nil {
-		sessionIDs = []string{string(data)}
-	}
-
-	var remaining []string
+	found := false
+	revokedIDs := make(map[string]bool)
+	failedIDs := make(map[string]bool)
 	var firstErr error
-	for _, sessionID := range sessionIDs {
-		if sessionID == "" {
+
+	for attempt := 0; attempt < maxKVRetries; attempt++ {
+		prev, appErr := p.API.KVGet(kvKey)
+		if appErr != nil || len(prev) == 0 {
+			return found, firstErr
+		}
+		found = true
+
+		var sessionIDs []string
+		if err := json.Unmarshal(prev, &sessionIDs); err != nil {
+			sessionIDs = []string{string(prev)}
+		}
+
+		var remaining []string
+		for _, sessionID := range sessionIDs {
+			if sessionID == "" || revokedIDs[sessionID] {
+				continue
+			}
+			if failedIDs[sessionID] {
+				remaining = append(remaining, sessionID)
+				continue
+			}
+			if err := p.tryRevokeSession(sessionID); err != nil {
+				p.API.LogWarn("Failed to revoke Mattermost session by OIDC sid", "sid", sid, "session_id", sessionID, "error", err.Error())
+				failedIDs[sessionID] = true
+				remaining = append(remaining, sessionID)
+				if firstErr == nil {
+					firstErr = fmt.Errorf("failed to revoke session %s: %s", sessionID, err.Error())
+				}
+				continue
+			}
+			revokedIDs[sessionID] = true
+		}
+
+		if len(remaining) > 0 {
+			encoded, err := json.Marshal(remaining)
+			if err != nil {
+				return true, firstErr
+			}
+			ok, setErr := p.API.KVSetWithOptions(kvKey, encoded, model.PluginKVSetOptions{
+				Atomic:          true,
+				OldValue:        prev,
+				ExpireInSeconds: p.sessionTTLSeconds(),
+			})
+			if setErr != nil {
+				p.API.LogWarn("Failed to update remaining sessions for OIDC sid", "sid", sid, "error", setErr.Error())
+				return true, firstErr
+			}
+			if ok {
+				return true, firstErr
+			}
+			if attempt == maxKVRetries-1 {
+				p.API.LogWarn("Exhausted retries updating remaining sessions for OIDC sid", "sid", sid)
+			}
 			continue
 		}
-		if err := p.tryRevokeSession(sessionID); err != nil {
-			p.API.LogWarn("Failed to revoke Mattermost session by OIDC sid", "sid", sid, "session_id", sessionID, "error", err.Error())
-			remaining = append(remaining, sessionID)
-			if firstErr == nil {
-				firstErr = fmt.Errorf("failed to revoke session %s: %s", sessionID, err.Error())
-			}
+
+		deleted, delErr := p.API.KVCompareAndDelete(kvKey, prev)
+		if delErr != nil {
+			p.API.LogWarn("Failed to delete empty OIDC sid mapping", "sid", sid, "error", delErr.Error())
+			return true, firstErr
+		}
+		if deleted {
+			return true, firstErr
+		}
+		if attempt == maxKVRetries-1 {
+			p.API.LogWarn("Exhausted retries deleting empty OIDC sid mapping", "sid", sid)
 		}
 	}
 
-	if len(remaining) > 0 {
-		if encoded, err := json.Marshal(remaining); err == nil {
-			_ = p.API.KVSetWithExpiry(kvKey, encoded, p.sessionTTLSeconds())
-		}
-		return true, firstErr
-	}
-
-	_ = p.API.KVDelete(kvKey)
-	return true, nil
+	return found, firstErr
 }
 
 // handleOAuth2Logout handles RP-initiated Single Logout, revoking local tracked sessions
