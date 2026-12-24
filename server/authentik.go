@@ -57,6 +57,23 @@ func sanitizeUsername(input string) string {
 	return u
 }
 
+// withUsernameSuffix appends "_<suffix>" while keeping the username within 22 characters.
+func withUsernameSuffix(base, suffix string) string {
+	const maxLen = 22
+	base = sanitizeUsername(base)
+	maxBase := maxLen - 1 - len(suffix)
+	if maxBase < 1 {
+		return base
+	}
+	if len(base) > maxBase {
+		base = strings.TrimRight(base[:maxBase], ".-_")
+	}
+	if base == "" {
+		base = "u"
+	}
+	return base + "_" + suffix
+}
+
 // parseStringSlice parses an interface{} claim value that could be []interface{} or []string or comma-separated string.
 func parseStringSlice(val interface{}) []string {
 	if val == nil {

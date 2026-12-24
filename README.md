@@ -102,7 +102,7 @@ sequenceDiagram
      ```
      *(Replace `mattermost.company` with your actual Mattermost domain)*
    - **Signing Key:** Select your Authentik self-signed or Let's Encrypt certificate.
-   - **Scopes:** Ensure `openid`, `email`, and `profile` are selected.
+   - **Scopes:** Ensure `openid`, `email`, and `profile` are selected *(Authentik includes `groups` via the `profile` scope; no separate `groups` mapping is required in Authentik)*.
    - **Subject mode:** `Based on the User's hashed ID` or `Based on the User's username` (default hashed ID recommended).
 5. Click **Finish**.
 
@@ -114,7 +114,7 @@ sequenceDiagram
    - **Provider:** Select `Mattermost Provider` created in Step 1.
 3. Click **Create**.
 
-> **Note on Admin Groups:** If you want to automatically grant Mattermost System Admin to an Authentik group (e.g. `authentik Admins`), ensure that group exists in Authentik under **Directory** > **Groups** and has members assigned. Authentik includes the user's groups in the `groups` claim by default with the `profile` scope.
+> **Note on Admin Groups:** If you want to automatically grant Mattermost System Admin to an Authentik group (e.g. `authentik Admins`), ensure that group exists in Authentik under **Directory** > **Groups** and has members assigned. Authentik includes the user's groups in the `groups` claim by default with the `profile` scope. The plugin's **Scopes** setting still requests `openid profile email groups` (which Authentik accepts silently without a separate `groups` mapping).
 
 ---
 
@@ -179,7 +179,7 @@ Click **Save**. Users will immediately see the **"Log in with Authentik"** butto
 ## 3. Building From Source
 
 ### Requirements
-- **Go** 1.22+
+- **Go** 1.26.10+ (1.27+ recommended)
 - **Node.js** 18+ and **npm**
 - **make**
 - *(Optional)* **Docker**
@@ -234,8 +234,8 @@ In version 1.2.0+, `RequireEmailVerified` defaults to `true` to prevent account 
 ### How do I configure Self-Signed TLS or Custom CA Certificates?
 If your Authentik instance uses a private CA or self-signed certificate:
 1. In the Mattermost System Console, navigate to **Plugins** > **Authentik for Mattermost**.
-2. Under **Custom Root CA Certificate**, either paste the full PEM-encoded certificate text (including `-----BEGIN CERTIFICATE-----` and `-----END CERTIFICATE-----`), or specify the absolute container path to the `.pem` or `.crt` file (e.g. `/certs/authentik-ca.pem`).
-3. Click **Diagnose Connection** to empirically verify the TLS handshake before saving.
+2. Under **Custom Root CA / Self-Signed Certificate**, either paste the full PEM-encoded certificate text (including `-----BEGIN CERTIFICATE-----` and `-----END CERTIFICATE-----`), or specify the absolute container path to the `.pem` or `.crt` file (e.g. `/certs/authentik-ca.pem`).
+3. Click **Test Connection** to empirically verify the TLS handshake before saving.
 
 ### How are existing accounts linked?
 When **Auto-Link Existing Accounts by Email** is enabled, an existing user logging in with Authentik for the first time will have their Mattermost `AuthService` set to `authentik` and mapped to their Authentik `sub`. Their existing channels, messages, and settings remain untouched.

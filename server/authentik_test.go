@@ -37,6 +37,13 @@ func TestSanitizeUsername(t *testing.T) {
 	}
 }
 
+func TestWithUsernameSuffix(t *testing.T) {
+	assert.Equal(t, "alice_abc123", withUsernameSuffix("alice", "abc123"))
+	assert.Equal(t, "verylongusernam_abc123", withUsernameSuffix("verylongusernamethatex", "abc123"))
+	assert.Equal(t, "abcdefghijklmn_abc123", withUsernameSuffix("abcdefghijklmn_1234567", "abc123"))
+	assert.LessOrEqual(t, len(withUsernameSuffix("verylongusernamethatex", "abc123")), 22)
+}
+
 func TestParseStringSlice(t *testing.T) {
 	t.Run("from interface slice", func(t *testing.T) {
 		input := []interface{}{"group1", "group2", "  group3  "}
