@@ -7,8 +7,8 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/binary"
+	"encoding/hex"
 	"encoding/json"
-	"fmt"
 	"html/template"
 	"log"
 	"net/http"
@@ -205,21 +205,33 @@ var loginTemplate = template.Must(template.New("login").Parse(`<!DOCTYPE html>
 </body>
 </html>`))
 
-func isAllowedRedirect(rawURL string) bool {
+func randomHex(nBytes int) (string, error) {
+	b := make([]byte, nBytes)
+	if _, err := rand.Read(b); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(b), nil
+}
+
+func parseAllowedRedirect(rawURL string) (*url.URL, bool) {
 	u, err := url.Parse(rawURL)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") {
-		return false
+		return nil, false
 	}
 	host := u.Hostname()
 	if host != "localhost" && host != "127.0.0.1" && host != "mattermost" {
-		return false
+		return nil, false
 	}
-	return strings.HasSuffix(u.Path, "/plugins/io.christopherturner.mattermost-authentik/oauth2/callback")
+	if !strings.HasSuffix(u.Path, "/plugins/io.christopherturner.mattermost-authentik/oauth2/callback") {
+		return nil, false
+	}
+	return u, true
 }
 
 func handleAuthorize(w http.ResponseWriter, r *http.Request) {
 	redirectURI := r.URL.Query().Get("redirect_uri")
-	if !isAllowedRedirect(redirectURI) {
+	parsedRedirect, ok := parseAllowedRedirect(redirectURI)
+	if !ok {
 		http.Error(w, "Invalid or unauthorized redirect_uri", http.StatusBadRequest)
 		return
 	}
@@ -266,7 +278,12 @@ func handleAuthorize(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 
-		code := fmt.Sprintf("code-%d", time.Now().UnixNano())
+		randCode, err := randomHex(16)
+		if err != nil {
+			http.Error(w, "Failed to generate authorization code", http.StatusInternalServerError)
+			return
+		}
+		code := "code-" + randCode
 
 		authCodesLock.Lock()
 		authCodes[code] = &AuthSession{
@@ -277,14 +294,16 @@ func handleAuthorize(w http.ResponseWriter, r *http.Request) {
 		}
 		authCodesLock.Unlock()
 
-		var targetBase string
-		if strings.Contains(redirectURI, "mattermost:8065") {
-			targetBase = "http://mattermost:8065/plugins/io.christopherturner.mattermost-authentik/oauth2/callback"
-		} else {
-			targetBase = "http://localhost:8065/plugins/io.christopherturner.mattermost-authentik/oauth2/callback"
+		targetURL := &url.URL{
+			Scheme: parsedRedirect.Scheme,
+			Host:   parsedRedirect.Host,
+			Path:   parsedRedirect.Path,
 		}
-		target := fmt.Sprintf("%s?code=%s&state=%s", targetBase, url.QueryEscape(code), url.QueryEscape(state))
-		http.Redirect(w, r, target, http.StatusFound)
+		q := targetURL.Query()
+		q.Set("code", code)
+		q.Set("state", state)
+		targetURL.RawQuery = q.Encode()
+		http.Redirect(w, r, targetURL.String(), http.StatusFound)
 	}
 }
 
@@ -375,7 +394,12 @@ func handleToken(w http.ResponseWriter, r *http.Request) {
 	signatureB64 := base64.RawURLEncoding.EncodeToString(signature)
 	idToken := signingInput + "." + signatureB64
 
-	accessToken := fmt.Sprintf("mock-access-token-%d", time.Now().UnixNano())
+	randToken, err := randomHex(16)
+	if err != nil {
+		http.Error(w, "Failed to generate access token", http.StatusInternalServerError)
+		return
+	}
+	accessToken := "mock-access-token-" + randToken
 	authCodesLock.Lock()
 	accessTokens[accessToken] = session.User
 	authCodesLock.Unlock()

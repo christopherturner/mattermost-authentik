@@ -9,7 +9,7 @@ FROM golang:1.27-alpine AS server-builder
 WORKDIR /app
 RUN apk add --no-cache make git bash nodejs
 COPY server ./server
-COPY plugin.json Makefile ./
+COPY plugin.json Makefile LICENSE README.md CHANGELOG.md ./
 COPY --from=webapp-builder /app/webapp/dist ./webapp/dist
 COPY assets ./assets
 RUN make server && make package

@@ -19,8 +19,8 @@ import urllib.parse
 import urllib.error
 import http.cookiejar
 
-AUTHENTIK_URL = "http://localhost:9000"
-MATTERMOST_URL = "http://localhost:8065"
+AUTHENTIK_URL = os.environ.get("AUTHENTIK_URL", "http://localhost:9000").rstrip("/")
+MATTERMOST_URL = os.environ.get("MATTERMOST_URL", "http://localhost:8065").rstrip("/")
 BOOTSTRAP_TOKEN = "ak-bootstrap-token-1234567890"
 CLIENT_ID = "mattermost-real-client-id"
 CLIENT_SECRET = "mattermost-real-client-secret"
