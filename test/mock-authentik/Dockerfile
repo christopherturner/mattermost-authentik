@@ -3,7 +3,7 @@ WORKDIR /src
 COPY main.go .
 RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /authentik-mock main.go
 
-FROM alpine:3.20
+FROM alpine:3.25
 WORKDIR /app
 COPY --from=builder /authentik-mock /app/authentik-mock
 EXPOSE 9000
