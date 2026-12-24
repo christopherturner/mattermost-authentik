@@ -64,13 +64,14 @@ def run_test(user_type="admin"):
 
     print(f"   -> Redirected to Authentik: {auth_url[:70]}...")
 
-    # 2. Authorize in Authentik
+    # 2. Authorize in Authentik (do not follow redirect into callback yet)
     print("2. Authorizing in Authentik...")
+    cb_opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(cj), NoRedirect())
     data = urllib.parse.urlencode({"user_type": user_type}).encode("utf-8")
     post_req = urllib.request.Request(auth_url, data=data, method="POST")
     cb_url = ""
     try:
-        resp = opener.open(post_req)
+        resp = cb_opener.open(post_req)
         cb_url = resp.geturl()
     except urllib.error.HTTPError as e:
         cb_url = e.headers.get("Location") or ""
@@ -83,7 +84,6 @@ def run_test(user_type="admin"):
 
     # 3. Callback (do not follow redirect so we can inspect Set-Cookie headers directly)
     print("3. Executing callback in Mattermost plugin...")
-    cb_opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(cj), NoRedirect())
     cb_req = urllib.request.Request(cb_url)
     try:
         cb_resp = cb_opener.open(cb_req)
