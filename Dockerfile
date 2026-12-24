@@ -1,5 +1,5 @@
 # Multi-stage Dockerfile to build the Mattermost Authentik Plugin bundle
-FROM node:22-alpine AS webapp-builder
+FROM node:26-alpine AS webapp-builder
 WORKDIR /app/webapp
 COPY webapp/package.json webapp/package-lock.json webapp/webpack.config.js ./
 COPY webapp/src ./src
