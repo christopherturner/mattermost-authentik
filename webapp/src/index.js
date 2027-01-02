@@ -608,8 +608,12 @@ class PluginClass {
                 if (cfg && cfg.enable && cfg.enable_slo) {
                     // Redirect while the session is still valid so Mattermost passes
                     // Mattermost-User-Id to /oauth2/logout and all tracked devices are revoked.
+                    // Delay resolving so Mattermost's logout handler does not immediately
+                    // navigate to '/' and cancel the cross-origin SLO redirect.
                     this.redirectTo(`/plugins/${PLUGIN_ID}/oauth2/logout`);
-                    return new Response(null, { status: 204 });
+                    return new Promise((resolve) => {
+                        setTimeout(() => resolve(new Response(null, { status: 204 })), 5000);
+                    });
                 }
             }
 

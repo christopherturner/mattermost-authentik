@@ -6,7 +6,7 @@
     "support_url": "https://github.com/christopherturner/mattermost-authentik/issues",
     "release_notes_url": "https://github.com/christopherturner/mattermost-authentik/blob/main/CHANGELOG.md",
     "icon_path": "assets/authentik-icon.svg",
-    "version": "1.3.2",
+    "version": "1.3.3",
     "min_server_version": "10.5.0",
     "server": {
         "executables": {
@@ -18,7 +18,8 @@
         }
     },
     "webapp": {
-        "bundle_path": "webapp/dist/main.js"
+        "bundle_path": "webapp/dist/main.js",
+        "pre_auth": true
     },
     "settings_schema": {
         "header": "Configure OpenID Connect (OIDC) authentication with Authentik for your Mattermost instance. Works on Team Edition and Enterprise.",

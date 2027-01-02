@@ -192,6 +192,7 @@ describe('PluginClass routing and SLO hooks', () => {
             this.status = init?.status || 200;
             this.ok = this.status >= 200 && this.status < 300;
         };
+        jest.useFakeTimers();
         try {
             const origFetchSLO = jest.fn().mockResolvedValue({ ok: true });
             window.fetch = origFetchSLO;
@@ -212,11 +213,24 @@ describe('PluginClass routing and SLO hooks', () => {
             expect(pluginSLO.redirectTo).not.toHaveBeenCalled();
             expect(origFetchSLO).toHaveBeenCalledTimes(1);
 
-            await window.fetch('/api/v4/users/logout', { method: 'POST' });
+            const logoutPromise = window.fetch('/api/v4/users/logout', { method: 'POST' });
+            await Promise.resolve();
             expect(pluginSLO.redirectTo).toHaveBeenCalledWith('/plugins/io.christopherturner.mattermost-authentik/oauth2/logout');
             expect(origFetchSLO).toHaveBeenCalledTimes(1);
+
+            let resolved = false;
+            logoutPromise.then(() => {
+                resolved = true;
+            });
+            await Promise.resolve();
+            expect(resolved).toBe(false);
+
+            jest.advanceTimersByTime(5000);
+            const logoutResp = await logoutPromise;
+            expect(logoutResp.status).toBe(204);
             pluginSLO.uninitialize();
         } finally {
+            jest.useRealTimers();
             global.Response = origResponse;
         }
     });

@@ -420,9 +420,22 @@ func (p *Plugin) revokeSessionBySID(sid string) (bool, error) {
 	return found, firstErr
 }
 
+// safeRedirect guards http.Redirect against a nil Header map returned by
+// Mattermost's plugin RPC ResponseWriter if the underlying stream drops.
+func safeRedirect(w http.ResponseWriter, r *http.Request, target string, status int) {
+	if w.Header() == nil {
+		return
+	}
+	http.Redirect(w, r, target, status)
+}
+
 // handleOAuth2Logout handles RP-initiated Single Logout, revoking local tracked sessions
 // and redirecting to Authentik's end_session_endpoint when EnableSLO is active.
 func (p *Plugin) handleOAuth2Logout(w http.ResponseWriter, r *http.Request) {
+	// Fetch the RPC header map before revoking the caller's session so the
+	// Plugin.Header RPC completes while the request stream is still active.
+	_ = w.Header()
+
 	config := p.getConfiguration()
 	siteURL := p.getSiteURL()
 	fallbackRedirect := siteURL + "/login?no_sso=1"
@@ -432,20 +445,20 @@ func (p *Plugin) handleOAuth2Logout(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if !config.Enable || !config.EnableSLO {
-		http.Redirect(w, r, fallbackRedirect, http.StatusFound)
+		safeRedirect(w, r, fallbackRedirect, http.StatusFound)
 		return
 	}
 
 	p.retryOIDCProvider()
 	endSession := p.getEndSessionEndpoint()
 	if endSession == "" {
-		http.Redirect(w, r, fallbackRedirect, http.StatusFound)
+		safeRedirect(w, r, fallbackRedirect, http.StatusFound)
 		return
 	}
 
 	u, err := url.Parse(endSession)
 	if err != nil || (u.Scheme != "https" && u.Scheme != "http") {
-		http.Redirect(w, r, fallbackRedirect, http.StatusFound)
+		safeRedirect(w, r, fallbackRedirect, http.StatusFound)
 		return
 	}
 
@@ -458,7 +471,7 @@ func (p *Plugin) handleOAuth2Logout(w http.ResponseWriter, r *http.Request) {
 	}
 	u.RawQuery = q.Encode()
 
-	http.Redirect(w, r, u.String(), http.StatusFound)
+	safeRedirect(w, r, u.String(), http.StatusFound)
 }
 
 // handleBackChannelLogout implements OpenID Connect Back-Channel Logout 1.0 (POST /oauth2/backchannel-logout).

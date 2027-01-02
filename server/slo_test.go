@@ -65,7 +65,32 @@ func TestHandleOAuth2Logout(t *testing.T) {
 		assert.Equal(t, http.StatusFound, w.Code)
 		assert.Equal(t, "http://mattermost.example.com/login?no_sso=1", w.Header().Get("Location"))
 	})
+
+	t.Run("does not panic when ResponseWriter.Header returns nil", func(t *testing.T) {
+		p, _ := setupTestPluginWithAPI()
+		p.setConfiguration(&Configuration{
+			Enable:    true,
+			EnableSLO: true,
+			ClientID:  "cid",
+		})
+		p.endSessionEndpoint = "https://auth.example.com/end-session/"
+
+		req := httptest.NewRequest(http.MethodGet, "/oauth2/logout", nil)
+		w := &nilHeaderResponseWriter{}
+		assert.NotPanics(t, func() {
+			p.router.ServeHTTP(w, req)
+		})
+		assert.False(t, w.wroteHeader)
+	})
 }
+
+type nilHeaderResponseWriter struct {
+	wroteHeader bool
+}
+
+func (w *nilHeaderResponseWriter) Header() http.Header        { return nil }
+func (w *nilHeaderResponseWriter) Write(b []byte) (int, error) { return len(b), nil }
+func (w *nilHeaderResponseWriter) WriteHeader(int)             { w.wroteHeader = true }
 
 func TestHandleBackChannelLogout(t *testing.T) {
 	priv, err := rsa.GenerateKey(rand.Reader, 2048)

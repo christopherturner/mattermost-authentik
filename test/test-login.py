@@ -252,6 +252,12 @@ def test_slo_logout(opener):
             print(f"   [FAILED] Unexpected status code after logout: {e.code}")
             sys.exit(1)
 
+    with urllib.request.urlopen(f"{MATTERMOST_URL}/plugins/{PLUGIN_ID}/config") as resp:
+        if resp.status != 200:
+            print(f"   [FAILED] Plugin /config unhealthy after /oauth2/logout: HTTP {resp.status}")
+            sys.exit(1)
+    print("   [PASS] Plugin remained healthy after /oauth2/logout (HTTP 200 on /config).")
+
 
 if __name__ == "__main__":
     user_arg = sys.argv[1] if len(sys.argv) > 1 else "all"

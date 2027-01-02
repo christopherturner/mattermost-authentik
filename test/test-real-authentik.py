@@ -410,6 +410,10 @@ def run_tests():
         assert e.code == 401, f"Expected HTTP 401 after logout, got {e.code}"
         print("   [PASS] Session revoked after /oauth2/logout (HTTP 401 on /api/v4/users/me).")
 
+    with urllib.request.urlopen(f"{MATTERMOST_URL}/plugins/io.christopherturner.mattermost-authentik/config") as resp:
+        assert resp.status == 200, f"Plugin /config unhealthy after /oauth2/logout: HTTP {resp.status}"
+    print("   [PASS] Plugin remained healthy after /oauth2/logout (HTTP 200 on /config).")
+
     print("\n=======================================================")
     print("ALL TESTS PASSED: 100% verified against real Authentik!")
     print("=======================================================\n")
