@@ -4,10 +4,9 @@
 
 ## Supported Versions
 
-| Version | Supported          |
-| ------- | ------------------ |
-| 1.2.x   | :white_check_mark: |
-| < 1.2.0 | :x:                |
+Security fixes are provided for the **latest published release** only. Older releases do not receive backported patches.
+
+See the [Releases page](https://github.com/christopherturner/mattermost-authentik/releases) for the current version.
 
 ## Reporting a Vulnerability
 
