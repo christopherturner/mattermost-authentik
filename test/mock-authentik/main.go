@@ -213,24 +213,24 @@ func randomHex(nBytes int) (string, error) {
 	return hex.EncodeToString(b), nil
 }
 
-func parseAllowedRedirect(rawURL string) (*url.URL, bool) {
-	u, err := url.Parse(rawURL)
-	if err != nil || (u.Scheme != "http" && u.Scheme != "https") {
-		return nil, false
+const callbackPath = "/plugins/io.christopherturner.mattermost-authentik/oauth2/callback"
+
+func allowedRedirectBase(rawURL string) (string, bool) {
+	switch rawURL {
+	case "http://localhost:8065" + callbackPath:
+		return "http://localhost:8065" + callbackPath, true
+	case "http://127.0.0.1:8065" + callbackPath:
+		return "http://127.0.0.1:8065" + callbackPath, true
+	case "http://mattermost:8065" + callbackPath:
+		return "http://mattermost:8065" + callbackPath, true
+	default:
+		return "", false
 	}
-	host := u.Hostname()
-	if host != "localhost" && host != "127.0.0.1" && host != "mattermost" {
-		return nil, false
-	}
-	if !strings.HasSuffix(u.Path, "/plugins/io.christopherturner.mattermost-authentik/oauth2/callback") {
-		return nil, false
-	}
-	return u, true
 }
 
 func handleAuthorize(w http.ResponseWriter, r *http.Request) {
 	redirectURI := r.URL.Query().Get("redirect_uri")
-	parsedRedirect, ok := parseAllowedRedirect(redirectURI)
+	allowedBase, ok := allowedRedirectBase(redirectURI)
 	if !ok {
 		http.Error(w, "Invalid or unauthorized redirect_uri", http.StatusBadRequest)
 		return
@@ -290,20 +290,14 @@ func handleAuthorize(w http.ResponseWriter, r *http.Request) {
 			User:          user,
 			Nonce:         nonce,
 			CodeChallenge: codeChallenge,
-			RedirectURI:   redirectURI,
+			RedirectURI:   allowedBase,
 		}
 		authCodesLock.Unlock()
 
-		targetURL := &url.URL{
-			Scheme: parsedRedirect.Scheme,
-			Host:   parsedRedirect.Host,
-			Path:   parsedRedirect.Path,
-		}
-		q := targetURL.Query()
+		q := url.Values{}
 		q.Set("code", code)
 		q.Set("state", state)
-		targetURL.RawQuery = q.Encode()
-		http.Redirect(w, r, targetURL.String(), http.StatusFound)
+		http.Redirect(w, r, allowedBase+"?"+q.Encode(), http.StatusFound)
 	}
 }
 
