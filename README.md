@@ -1,15 +1,15 @@
 # Authentik for Mattermost
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
-[![Mattermost](https://img.shields.io/badge/Mattermost-v10.5%2C%20v11.11%2C%20v12.2%20(Tested)-blue)](https://mattermost.com)
+[![Mattermost](https://img.shields.io/badge/Mattermost-v11.7%20(ESR)%2C%20v12.2%20(Tested)-blue)](https://mattermost.com)
 [![Edition](https://img.shields.io/badge/Edition-Team%20%26%20Enterprise-green)](https://mattermost.com)
-[![Authentik](https://img.shields.io/badge/Authentik-2026.8%2B%20(Tested)-fd4b2d)](https://goauthentik.io)
+[![Authentik](https://img.shields.io/badge/Authentik-2026.8%2C%202026.11%20(Tested)-fd4b2d)](https://goauthentik.io)
 
 > **Disclaimer:** **Authentik for Mattermost** is an independent, third-party plugin developed by [Christopher Turner](https://christopherturner.io). It is not affiliated with, sponsored by, or endorsed by Mattermost, Inc. or Authentik (Authentik Security Inc.). Authentik, the Authentik logo/icon, and related marks are trademarks or registered trademarks of Authentik Security Inc. and are used solely for identification and compatibility purposes.
 
 An OpenID Connect (OIDC) Single Sign-On (SSO) plugin for **Mattermost** integrating directly with **Authentik**.
 
-Designed to provide native Authentik authentication across **both Mattermost Team Edition and Enterprise**. Tested end-to-end on **Mattermost v10.5, v11.11, and v12.2** (including React 19 webapp architecture) and **Authentik 2026.8.x / 2026.11.1** (official server and worker).
+Designed to provide native Authentik authentication across **both Mattermost Team Edition and Enterprise**. Tested end-to-end on **Mattermost Team Edition v11.7.18 (ESR) and v12.2.1** (including React 19 webapp architecture) and **Authentik 2026.8.7 and 2026.11.1** (official server and worker).
 
 ### Project Resources
 - **Project Homepage & Documentation:** [https://mattermost-authentik.christopherturner.io/](https://mattermost-authentik.christopherturner.io/)
@@ -18,8 +18,8 @@ Designed to provide native Authentik authentication across **both Mattermost Tea
 - **Changelog:** [CHANGELOG.md](CHANGELOG.md)
 
 ### Compatibility
-- **Mattermost:** `v10.5.0`, `v11.11.0`, `v12.2.1` (Team Edition and Enterprise; `v12.2.1` verified on Team Edition)
-- **Authentik:** `2026.8.x`, `2026.11.1` (and any standard OpenID Connect 1.0 provider supporting Authorization Code Flow with PKCE and discovery)
+- **Mattermost:** `v11.7.18` (ESR), `v12.2.1` (verified on Team Edition; `min_server_version: 11.7.0`)
+- **Authentik:** `2026.8.7`, `2026.11.1` (and any standard OpenID Connect 1.0 provider supporting Authorization Code Flow with PKCE and discovery)
 
 ---
 

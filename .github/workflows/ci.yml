@@ -123,10 +123,18 @@ jobs:
           retention-days: 1
 
   integration-mock:
-    name: Mock Authentik E2E Integration
+    name: Mock Authentik E2E (MM ${{ matrix.mm_version }})
     runs-on: ubuntu-24.04
     needs: [bundle-check]
     timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        mm_version:
+          - '11.7.18' # Latest Mattermost ESR
+          - '12.2.1'  # Latest Mattermost feature release
+    env:
+      MM_VERSION: ${{ matrix.mm_version }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -177,10 +185,21 @@ jobs:
         run: docker compose -f test/docker-compose.yml down -v
 
   integration-real-authentik:
-    name: Real Authentik E2E Integration
+    name: Real Authentik E2E (MM ${{ matrix.mm_version }} + AK ${{ matrix.authentik_version }})
     runs-on: ubuntu-24.04
     needs: [bundle-check]
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - mm_version: '11.7.18'       # Latest Mattermost ESR
+            authentik_version: '2026.8.7' # Previous supported Authentik release
+          - mm_version: '12.2.1'        # Latest Mattermost feature release
+            authentik_version: '2026.11.1' # Latest supported Authentik release
+    env:
+      MM_VERSION: ${{ matrix.mm_version }}
+      AUTHENTIK_VERSION: ${{ matrix.authentik_version }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7

@@ -6,12 +6,12 @@ body:
   - type: markdown
     attributes:
       value: |
-        Thanks for taking the time to report an issue! Before opening, please verify that you are running a supported version of Mattermost (>= 10.5.0) and Authentik (>= 2026.8.0).
+        Thanks for taking the time to report an issue! Before opening, please verify that you are running a supported version of Mattermost (>= 11.7.0) and Authentik (>= 2026.8.0).
   - type: input
     id: mm_version
     attributes:
       label: Mattermost Server Version
-      description: e.g. v12.1.0, v11.11.0, v10.5.0 (Team or Enterprise)
+      description: e.g. v12.2.1, v11.7.18 (Team or Enterprise)
       placeholder: v12.1.0
     validations:
       required: true
@@ -19,8 +19,8 @@ body:
     id: authentik_version
     attributes:
       label: Authentik Version
-      description: e.g. 2026.8.6
-      placeholder: 2026.8.6
+      description: e.g. 2026.11.1, 2026.8.7
+      placeholder: 2026.11.1
     validations:
       required: true
   - type: input
