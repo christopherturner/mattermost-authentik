@@ -9,7 +9,7 @@
 
 An OpenID Connect (OIDC) Single Sign-On (SSO) plugin for **Mattermost** integrating directly with **Authentik**.
 
-Designed to provide native Authentik authentication across **both Mattermost Team Edition and Enterprise**. Tested end-to-end on **Mattermost Team Edition v11.7.18 (ESR) and v12.2.1** (including React 19 webapp architecture) and **Authentik 2026.8.7 and 2026.11.1** (official server and worker).
+Designed to provide native Authentik authentication across **both Mattermost Team Edition and Enterprise**. Continuously tested end-to-end against active **Mattermost Team Edition** (latest ESR and feature release) and **Authentik** releases in [CI](.github/workflows/ci.yml).
 
 ### Project Resources
 - **Project Homepage & Documentation:** [https://mattermost-authentik.christopherturner.io/](https://mattermost-authentik.christopherturner.io/)
@@ -18,8 +18,8 @@ Designed to provide native Authentik authentication across **both Mattermost Tea
 - **Changelog:** [CHANGELOG.md](CHANGELOG.md)
 
 ### Compatibility
-- **Mattermost:** `v11.7.18` (ESR), `v12.2.1` (verified on Team Edition; `min_server_version: 11.7.0`)
-- **Authentik:** `2026.8.7`, `2026.11.1` (and any standard OpenID Connect 1.0 provider supporting Authorization Code Flow with PKCE and discovery)
+- **Mattermost:** `v11.7` (ESR), `v12.2` (verified on Team Edition; `min_server_version: 11.7.0` — see [`.github/workflows/ci.yml`](.github/workflows/ci.yml) for exact tested patch versions)
+- **Authentik:** `2026.8`, `2026.11` (see [`.github/workflows/ci.yml`](.github/workflows/ci.yml) for exact tested patch versions; also compatible with standard OpenID Connect 1.0 providers supporting Authorization Code Flow with PKCE and discovery)
 
 ---
 
@@ -136,7 +136,7 @@ MM_PLUGINSETTINGS_ENABLEUPLOADS=true
 ### Step 1: Upload the Plugin Bundle
 1. In the release assets or your `dist/` directory, locate:
    ```text
-   io.christopherturner.mattermost-authentik-1.3.3.tar.gz
+   io.christopherturner.mattermost-authentik-<version>.tar.gz
    ```
 2. In Mattermost, go to **System Console** > **Plugins** > **Plugin Management**.
 3. Under **Upload Plugin**, choose the `.tar.gz` bundle and click **Upload**.
@@ -201,7 +201,7 @@ make bundle
 ```
 The compiled bundle will be available at:
 ```text
-dist/io.christopherturner.mattermost-authentik-1.3.3.tar.gz
+dist/io.christopherturner.mattermost-authentik-<version>.tar.gz
 ```
 
 ### Docker Build (No local Go/Node required)
